@@ -1,6 +1,10 @@
-// Auto-detect API base: same origin when served by backend/server.py (or deployed),
-// or http://localhost:8000 when frontend runs separately (e.g., port 3000 / Live Server).
+// Auto-detect runtime mode:
+//   - On GitHub Pages (*.github.io): static in-browser JS engine (same algorithms + JSON data)
+//   - On localhost separate port (e.g. 3000): calls Python backend at http://localhost:8000
+//   - On localhost:8000 or Render/Railway: same-origin Python backend API
+const IS_STATIC_MODE = window.location.hostname.endsWith(".github.io");
 const API_BASE =
+  !IS_STATIC_MODE &&
   (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") &&
   window.location.port !== "8000"
     ? "http://localhost:8000"
@@ -25,7 +29,307 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
+// ---------- Static Browser Fallback Engine (used ONLY on GitHub Pages) ----------
+let staticCache = null;
+
+async function ensureStaticData() {
+  if (staticCache) return staticCache;
+  const [catalog, rawDict] = await Promise.all([
+    fetch("./data/catalog.json").then((r) => r.json()),
+    fetch("./data/dictionary.json").then((r) => r.json()),
+  ]);
+  const dictionary = rawDict.map((e) => {
+    const word = String(e.word).trim().toLowerCase();
+    return { word, frequency: Number(e.frequency || 1), length: word.length, category: e.category || "general" };
+  });
+  const categories = [...new Set(catalog.map((p) => p.category))].sort();
+  const lengthHistogram = {};
+  const catCounts = {};
+  for (const e of dictionary) {
+    lengthHistogram[e.length] = (lengthHistogram[e.length] || 0) + 1;
+    catCounts[e.category] = (catCounts[e.category] || 0) + 1;
+  }
+  staticCache = { catalog, dictionary, categories, lengthHistogram, catCounts };
+  return staticCache;
+}
+
+function jsLevFullMatrix(a, b) {
+  const m = a.length, n = b.length;
+  if (m === 0) return [n, 0, n + 1];
+  if (n === 0) return [m, 0, m + 1];
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 1; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    const ai = a[i - 1];
+    const prev = dp[i - 1], curr = dp[i];
+    for (let j = 1; j <= n; j++) {
+      let best = prev[j] + 1;
+      const ins = curr[j - 1] + 1;
+      const sub = prev[j - 1] + (ai === b[j - 1] ? 0 : 1);
+      if (ins < best) best = ins;
+      if (sub < best) best = sub;
+      curr[j] = best;
+    }
+  }
+  return [dp[m][n], m * n, (m + 1) * (n + 1)];
+}
+
+function jsLevRollingRows(a, b) {
+  let m = a.length, n = b.length;
+  if (m === 0 || n === 0) return [Math.max(m, n), 0, 0];
+  if (a === b) return [0, 0, 0];
+  if (m > n) { const t = a; a = b; b = t; const tl = m; m = n; n = tl; }
+  let prev = new Array(m + 1);
+  let curr = new Array(m + 1);
+  for (let i = 0; i <= m; i++) prev[i] = i;
+  for (let j = 1; j <= n; j++) {
+    const bj = b[j - 1];
+    curr[0] = j;
+    for (let i = 1; i <= m; i++) {
+      let best = prev[i] + 1;
+      const del = curr[i - 1] + 1;
+      const sub = prev[i - 1] + (a[i - 1] === bj ? 0 : 1);
+      if (del < best) best = del;
+      if (sub < best) best = sub;
+      curr[i] = best;
+    }
+    const swap = prev; prev = curr; curr = swap;
+  }
+  return [prev[m], m * n, 2 * (m + 1)];
+}
+
+function jsRankSort(a, b) {
+  if (a.edit_distance !== b.edit_distance) return a.edit_distance - b.edit_distance;
+  if (a.frequency !== b.frequency) return b.frequency - a.frequency;
+  return a.word.localeCompare(b.word);
+}
+
+function jsSearchNaive(query, dict, maxDist = 2, topK = 5) {
+  const q = query.trim().toLowerCase();
+  const t0 = performance.now();
+  if (!q) {
+    return {
+      algorithm: "naive_full_matrix", query, normalized_query: q, max_distance: maxDist,
+      exact_match: false, did_you_mean: null, suggestions: [], latency_ms: 0,
+      total_dictionary_size: dict.length, candidates_evaluated: 0, candidates_eliminated: 0,
+      elimination_pct: 0, dp_cells_computed: 0, peak_aux_cells: 0, peak_aux_bytes_est: 0,
+    };
+  }
+  const matches = [];
+  let dpCells = 0, peakCells = 0, exactMatch = false;
+  for (const e of dict) {
+    const [dist, cells, aux] = jsLevFullMatrix(q, e.word);
+    dpCells += cells;
+    if (aux > peakCells) peakCells = aux;
+    if (dist === 0) exactMatch = true;
+    if (dist <= maxDist) matches.push({ word: e.word, edit_distance: dist, frequency: e.frequency, category: e.category });
+  }
+  matches.sort(jsRankSort);
+  const suggestions = matches.slice(0, topK);
+  const elapsed = +(performance.now() - t0).toFixed(4);
+  return {
+    algorithm: "naive_full_matrix", query, normalized_query: q, max_distance: maxDist,
+    exact_match: exactMatch, did_you_mean: !exactMatch && suggestions.length ? suggestions[0].word : null,
+    suggestions, latency_ms: elapsed, total_dictionary_size: dict.length,
+    candidates_evaluated: dict.length, candidates_eliminated: 0, elimination_pct: 0,
+    dp_cells_computed: dpCells, peak_aux_cells: peakCells, peak_aux_bytes_est: peakCells * 8,
+  };
+}
+
+function jsSearchOptimized(query, dict, maxDist = 2, topK = 5) {
+  const q = query.trim().toLowerCase();
+  const t0 = performance.now();
+  if (!q) {
+    return {
+      algorithm: "optimized_filtered_rolling", query, normalized_query: q, max_distance: maxDist,
+      exact_match: false, did_you_mean: null, suggestions: [], latency_ms: 0,
+      total_dictionary_size: dict.length, candidates_evaluated: 0, candidates_eliminated: 0,
+      elimination_pct: 0, dp_cells_computed: 0, peak_aux_cells: 0, peak_aux_bytes_est: 0,
+    };
+  }
+  const minLen = q.length - maxDist, maxLen = q.length + maxDist;
+  const cands = dict.filter((e) => e.length >= minLen && e.length <= maxLen);
+  const evaluated = cands.length, eliminated = dict.length - evaluated;
+  const matches = [];
+  let dpCells = 0, peakCells = 0, exactMatch = false;
+  for (const e of cands) {
+    const [dist, cells, aux] = jsLevRollingRows(q, e.word);
+    dpCells += cells;
+    if (aux > peakCells) peakCells = aux;
+    if (dist === 0) exactMatch = true;
+    if (dist <= maxDist) matches.push({ word: e.word, edit_distance: dist, frequency: e.frequency, category: e.category });
+  }
+  matches.sort(jsRankSort);
+  const suggestions = matches.slice(0, topK);
+  const elapsed = +(performance.now() - t0).toFixed(4);
+  return {
+    algorithm: "optimized_filtered_rolling", query, normalized_query: q, max_distance: maxDist,
+    exact_match: exactMatch, did_you_mean: !exactMatch && suggestions.length ? suggestions[0].word : null,
+    suggestions, latency_ms: elapsed, total_dictionary_size: dict.length,
+    candidates_evaluated: evaluated, candidates_eliminated: eliminated,
+    elimination_pct: dict.length ? +((eliminated / dict.length) * 100).toFixed(2) : 0,
+    dp_cells_computed: dpCells, peak_aux_cells: peakCells, peak_aux_bytes_est: peakCells * 8,
+  };
+}
+
+function jsMatchProducts(catalog, query, category = "all") {
+  const cat = (category || "all").toLowerCase();
+  const tokens = (query.toLowerCase().match(/[a-z0-9]+/g) || []);
+  const scored = [];
+  for (const p of catalog) {
+    if (cat && cat !== "all" && p.category.toLowerCase() !== cat) continue;
+    if (!tokens.length) { scored.push([1, p.reviews, p]); continue; }
+    const hay = new Set((`${p.name} ${p.brand} ${p.category} ${p.tags.join(" ")}`).toLowerCase().match(/[a-z0-9]+/g) || []);
+    const hits = tokens.filter((t) => hay.has(t)).length;
+    if (hits > 0) {
+      let bonus = tokens.includes(p.brand.toLowerCase()) ? 3 : 0;
+      if (hits === tokens.length) bonus += 2;
+      scored.push([hits * 10 + bonus, p.reviews, p]);
+    }
+  }
+  scored.sort((a, b) => (b[0] - a[0]) || (b[1] - a[1]));
+  return scored.map((s) => s[2]);
+}
+
+function jsTrace(a, b) {
+  const s = a.trim().toLowerCase().slice(0, 20);
+  const t = b.trim().toLowerCase().slice(0, 20);
+  const m = s.length, n = t.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = s[i - 1] === t[j - 1] ? dp[i - 1][j - 1] : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+    }
+  }
+  const path = [], ops = [];
+  let i = m, j = n;
+  while (i > 0 || j > 0) {
+    path.push([i, j]);
+    if (i > 0 && j > 0 && s[i - 1] === t[j - 1]) { ops.push({ op: "match", from: s[i - 1], to: t[j - 1], cost: 0 }); i--; j--; }
+    else if (i > 0 && j > 0 && dp[i][j] === dp[i - 1][j - 1] + 1) { ops.push({ op: "substitute", from: s[i - 1], to: t[j - 1], cost: 1 }); i--; j--; }
+    else if (i > 0 && dp[i][j] === dp[i - 1][j] + 1) { ops.push({ op: "delete", from: s[i - 1], to: "", cost: 1 }); i--; }
+    else { ops.push({ op: "insert", from: "", to: t[j - 1], cost: 1 }); j--; }
+  }
+  path.push([0, 0]); path.reverse(); ops.reverse();
+  return {
+    source: s, target: t, distance: dp[m][n], matrix: dp, path, operations: ops,
+    full_matrix_cells: (m + 1) * (n + 1),
+    rolling_row_cells: m > 0 && n > 0 ? 2 * (Math.min(m, n) + 1) : 0,
+  };
+}
+
+async function staticApiGet(path) {
+  const url = new URL(path, "http://local");
+  const p = url.pathname;
+  const qp = url.searchParams;
+  const data = await ensureStaticData();
+
+  if (p === "/api/health") {
+    return { status: "ok", mode: "github_pages", dictionary_size: data.dictionary.length, catalog_size: data.catalog.length };
+  }
+  if (p === "/api/dictionary/stats") {
+    return { total_words: data.dictionary.length, length_histogram: data.lengthHistogram, categories: data.catCounts };
+  }
+  if (p === "/api/search") {
+    const q = qp.get("q") || "";
+    const maxDist = Number(qp.get("maxDistance") ?? 2);
+    const topK = Number(qp.get("topK") ?? 5);
+    const category = qp.get("category") || "all";
+    const tokens = q.trim().split(/\s+/).filter(Boolean);
+    let correction;
+    if (tokens.length <= 1) {
+      const single = jsSearchOptimized(q, data.dictionary, maxDist, topK);
+      correction = {
+        mode: "single_token", query: q, did_you_mean_phrase: single.did_you_mean, exact_match: single.exact_match,
+        token_results: [single], suggestions: single.suggestions, total_latency_ms: single.latency_ms,
+        candidates_evaluated: single.candidates_evaluated, candidates_eliminated: single.candidates_eliminated,
+        dp_cells_computed: single.dp_cells_computed, peak_aux_cells: single.peak_aux_cells,
+      };
+    } else {
+      const tr = [], outTok = [];
+      let anyChg = false, allEx = true, lat = 0, ev = 0, el = 0, cells = 0, aux = 0;
+      for (const tok of tokens) {
+        const r = jsSearchOptimized(tok, data.dictionary, maxDist, topK);
+        tr.push(r); lat += r.latency_ms; ev += r.candidates_evaluated; el += r.candidates_eliminated;
+        cells += r.dp_cells_computed; aux = Math.max(aux, r.peak_aux_cells);
+        if (!r.exact_match) { allEx = false; if (r.did_you_mean) { outTok.push(r.did_you_mean); anyChg = true; } else outTok.push(r.normalized_query); }
+        else outTok.push(r.normalized_query);
+      }
+      correction = {
+        mode: "multi_token", query: q, did_you_mean_phrase: !allEx && anyChg ? outTok.join(" ") : null,
+        exact_match: allEx, token_results: tr, suggestions: tr[0].suggestions,
+        total_latency_ms: +lat.toFixed(4), candidates_evaluated: ev, candidates_eliminated: el,
+        dp_cells_computed: cells, peak_aux_cells: aux,
+      };
+    }
+    const products = q.trim() ? jsMatchProducts(data.catalog, q, category) : jsMatchProducts(data.catalog, "", category);
+    const dym = correction.did_you_mean_phrase;
+    const sugProds = dym ? jsMatchProducts(data.catalog, dym, category) : [];
+    return {
+      query: q, max_distance: maxDist, did_you_mean: dym, exact_match: correction.exact_match,
+      correction, products, product_count: products.length,
+      suggested_products_count: sugProds.length, suggested_products_preview: sugProds.slice(0, 6),
+      categories: data.categories,
+    };
+  }
+  if (p === "/api/compare") {
+    const q = (qp.get("q") || "smartphome").trim().split(/\s+/)[0] || "";
+    const maxDist = Number(qp.get("maxDistance") ?? 2);
+    const topK = Number(qp.get("topK") ?? 5);
+    const n = jsSearchNaive(q, data.dictionary, maxDist, topK);
+    const o = jsSearchOptimized(q, data.dictionary, maxDist, topK);
+    const identical = JSON.stringify(n.suggestions) === JSON.stringify(o.suggestions);
+    return {
+      query: q, max_distance: maxDist, dictionary_size: data.dictionary.length, identical_output: identical,
+      speedup_x: o.latency_ms > 0 ? +(n.latency_ms / o.latency_ms).toFixed(2) : 0,
+      dp_cells_saved_pct: n.dp_cells_computed ? +((1 - o.dp_cells_computed / n.dp_cells_computed) * 100).toFixed(2) : 0,
+      memory_saved_pct: n.peak_aux_cells ? +((1 - o.peak_aux_cells / n.peak_aux_cells) * 100).toFixed(2) : 0,
+      naive: n, optimized: o,
+    };
+  }
+  if (p === "/api/trace") {
+    return jsTrace(qp.get("a") || "amazom", qp.get("b") || "amazon");
+  }
+  if (p === "/api/exercise") {
+    const toDict = (obj) => Object.entries(obj).map(([w, f]) => ({ word: w, frequency: f, length: w.length, category: "example" }));
+    const ex1 = toDict({ amazon: 950, amazing: 700, amaze: 300, flipkart: 800 });
+    const ex2 = toDict({ bat: 100, car: 500, cart: 200, dog: 900 });
+    const recRaw = { receive: 900, relieve: 500, receiver: 400, recipe: 300, review: 200 };
+    const rec = toDict(recRaw);
+    const dists = {};
+    for (const w of Object.keys(recRaw)) dists[w] = jsLevRollingRows("recieve", w)[0];
+    return {
+      exercise_recieve: {
+        query: "recieve", dictionary: recRaw, exact_distances: dists,
+        max_distance_2: jsSearchOptimized("recieve", rec, 2, 5),
+        max_distance_1: jsSearchOptimized("recieve", rec, 1, 5),
+        insight: "Under standard Levenshtein (insertion/deletion/substitution = 1), swapping adjacent letters 'ie' -> 'ei' costs 2, so 'relieve' (distance 1) outranks the intended 'receive' (distance 2). Damerau-Levenshtein fixes this by treating adjacent transposition as cost 1.",
+      },
+      sample_example_1: {
+        query: "amazom", max_distance: 2, result: jsSearchOptimized("amazom", ex1, 2, 5),
+        note: "Exact DP gives dist('amazom','amazon')=1 and dist('amazom','amaze')=2 (o->e, delete m), so both qualify within T=2.",
+      },
+      sample_example_2: {
+        query: "cat", max_distance: 2, result: jsSearchOptimized("cat", ex2, 2, 5),
+        note: "Exact DP gives dist('cat','car')=1, dist('cat','cart')=1 (insert 'r'), dist('cat','bat')=1; ranked by frequency DESC: car (500), cart (200), bat (100).",
+      },
+    };
+  }
+  if (p === "/api/benchmark") {
+    const [javaRes, pyRes] = await Promise.all([
+      fetch("./benchmark/results_java.json").then((r) => r.json()).catch(() => null),
+      fetch("./benchmark/results_python.json").then((r) => r.json()).catch(() => null),
+    ]);
+    return { java_full_benchmark: javaRes, python_api_benchmark: pyRes };
+  }
+  throw new Error(`Unknown static route: ${path}`);
+}
+
 async function apiGet(path) {
+  if (IS_STATIC_MODE) return staticApiGet(path);
   const res = await fetch(`${API_BASE}${path}`);
   if (!res.ok) throw new Error(`HTTP ${res.status} on ${path}`);
   return res.json();
@@ -66,7 +370,8 @@ document.querySelectorAll(".chip").forEach((chip) => {
 async function initHealth() {
   try {
     const data = await apiGet("/api/health");
-    $("healthPill").textContent = `● Live • ${fmtNum(data.dictionary_size)} words • ${data.catalog_size} products`;
+    const tag = data.mode === "github_pages" ? "GitHub Pages • " : "";
+    $("healthPill").textContent = `● Live • ${tag}${fmtNum(data.dictionary_size)} words • ${data.catalog_size} products`;
   } catch (e) {
     $("healthPill").textContent = "Offline (start python backend/server.py)";
     $("healthPill").style.color = "#fca5a5";
@@ -372,13 +677,15 @@ async function runTrace() {
 }
 
 // ---------- Tab 3: Benchmark ----------
+const CHART_BASE = IS_STATIC_MODE ? "./charts" : `${API_BASE}/charts`;
+
 async function loadBenchmark() {
   state.loadedBenchmark = true;
-  // Point chart images to API_BASE so they load on both single-server and split-port setups
+  // Point chart images to CHART_BASE so they load on localhost, Render, and GitHub Pages
   const benchImg = $("benchChartImg");
   const memImg = $("memChartImg");
-  if (benchImg) benchImg.src = `${API_BASE}/charts/benchmark_chart.png`;
-  if (memImg) memImg.src = `${API_BASE}/charts/memory_precision_chart.png`;
+  if (benchImg) benchImg.src = `${CHART_BASE}/benchmark_chart.png`;
+  if (memImg) memImg.src = `${CHART_BASE}/memory_precision_chart.png`;
   const data = await apiGet("/api/benchmark");
   const java = data.java_full_benchmark;
   const py = data.python_api_benchmark;
@@ -540,7 +847,7 @@ async function loadExercise() {
 }
 
 // ---------- Boot ----------
-if ($("benchChartImg")) $("benchChartImg").src = `${API_BASE}/charts/benchmark_chart.png`;
-if ($("memChartImg")) $("memChartImg").src = `${API_BASE}/charts/memory_precision_chart.png`;
+if ($("benchChartImg")) $("benchChartImg").src = `${CHART_BASE}/benchmark_chart.png`;
+if ($("memChartImg")) $("memChartImg").src = `${CHART_BASE}/memory_precision_chart.png`;
 initHealth();
 runSearch();
