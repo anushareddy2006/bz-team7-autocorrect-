@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopSmart AutoCorrect — Team 7 BZ Project</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Header (NO login/signup — focused purely on search + algorithm) -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-logo">S</span>
+        <div>
+          <div class="brand-name">ShopSmart</div>
+          <div class="brand-sub">AutoCorrect Engine • Team 7</div>
+        </div>
+      </div>
+
+      <form id="searchForm" class="search-bar" autocomplete="off">
+        <input
+          id="searchInput"
+          type="text"
+          placeholder="Search products or brands (try 'smartphome', 'wireles headfones', 'amazom')..."
+          value="smartphome"
+        />
+        <select id="thresholdSelect" title="Max edit distance threshold (T)">
+          <option value="1">T = 1</option>
+          <option value="2" selected>T = 2</option>
+          <option value="3">T = 3</option>
+        </select>
+        <button type="submit" class="btn-search">Search</button>
+      </form>
+
+      <div class="health-pill" id="healthPill">Connecting…</div>
+    </div>
+
+    <div class="quick-strip">
+      <span class="quick-label">Try typos:</span>
+      <button class="chip" data-q="smartphome">smartphome</button>
+      <button class="chip" data-q="wireles headfones">wireles headfones</button>
+      <button class="chip" data-q="amazom">amazom</button>
+      <button class="chip" data-q="flipkrt">flipkrt</button>
+      <button class="chip" data-q="samsug">samsug</button>
+      <button class="chip" data-q="blutooth">blutooth</button>
+      <button class="chip" data-q="keybord">keybord</button>
+      <button class="chip" data-q="recieve">recieve</button>
+      <button class="chip chip-muted" data-q="qzxzqxqz">qzxzqxqz (no match)</button>
+    </div>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="search">Product Search</button>
+      <button class="tab" data-tab="compare">Naive vs Optimized</button>
+      <button class="tab" data-tab="benchmark">Benchmark (1k–500k)</button>
+      <button class="tab" data-tab="exercise">DP Exercise &amp; Distribution</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: E-COMMERCE SEARCH -->
+    <section id="tab-search" class="panel active">
+      <!-- Did You Mean banner (never silently auto-corrects!) -->
+      <div id="didYouMeanBox" class="dym-box hidden"></div>
+
+      <!-- Live Telemetry Strip -->
+      <div id="searchTelemetry" class="telemetry-strip"></div>
+
+      <!-- Suggestion chips ranked by (editDistance ASC, frequency DESC) -->
+      <div id="suggestionsRow" class="suggestions-row hidden"></div>
+
+      <!-- Category Filter -->
+      <div class="cat-bar" id="categoryBar"></div>
+
+      <!-- Results header -->
+      <div class="results-meta" id="resultsMeta"></div>
+
+      <!-- Product Grid -->
+      <div id="productGrid" class="product-grid"></div>
+    </section>
+
+    <!-- TAB 2: NAIVE VS OPTIMIZED RACE + DP VISUALIZER -->
+    <section id="tab-compare" class="panel">
+      <div class="section-head">
+        <div>
+          <h2>Live Algorithm Race: Naive vs Optimized</h2>
+          <p class="muted">
+            Executes both algorithms live on the exact same dictionary for the current query.
+            Guarantees 100% identical top-5 suggestions and rankings.
+          </p>
+        </div>
+        <div class="compare-controls">
+          <input id="compareInput" type="text" value="smartphome" placeholder="Single word query" />
+          <select id="compareThreshold">
+            <option value="1">T = 1</option>
+            <option value="2" selected>T = 2</option>
+            <option value="3">T = 3</option>
+          </select>
+          <button id="runCompareBtn" class="btn-primary">Run Live Race</button>
+        </div>
+      </div>
+
+      <div id="compareSummary" class="kpi-grid"></div>
+
+      <div id="compareCards" class="compare-grid"></div>
+
+      <!-- Interactive DP Matrix Visualizer -->
+      <div class="card mt-24">
+        <div class="section-head">
+          <div>
+            <h3>Interactive Levenshtein DP Matrix Visualizer</h3>
+            <p class="muted">
+              Inspect the recurrence cell-by-cell and see how rolling rows reduce auxiliary space from
+              <code>O(M × L)</code> to <code>O(min(M, L))</code>.
+            </p>
+          </div>
+          <div class="compare-controls">
+            <input id="traceA" type="text" value="amazom" maxlength="16" placeholder="Source word" />
+            <span class="arrow-sep">→</span>
+            <input id="traceB" type="text" value="amazon" maxlength="16" placeholder="Target word" />
+            <button id="runTraceBtn" class="btn-primary">Trace DP</button>
+          </div>
+        </div>
+        <div id="traceStats" class="telemetry-strip"></div>
+        <div id="traceMatrixWrap" class="matrix-wrap"></div>
+        <div id="traceOps" class="ops-strip"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: BENCHMARK RESULTS (1k - 500k) -->
+    <section id="tab-benchmark" class="panel">
+      <div class="section-head">
+        <div>
+          <h2>Mandatory Benchmark: 1,000 to 500,000 Words</h2>
+          <p class="muted">
+            Identical datasets &amp; 100 mixed queries (random insertions, deletions, substitutions + 12 uncorrectable queries),
+            repeated 5 times per dictionary size (T = 2, Top-5).
+          </p>
+        </div>
+      </div>
+
+      <div id="benchHeadline" class="kpi-grid"></div>
+
+      <div class="charts-grid">
+        <div class="card">
+          <h3>Query Latency &amp; DP Calculations (1k–500k)</h3>
+          <img id="benchChartImg" src="/charts/benchmark_chart.png" alt="Query latency and DP calculations chart" class="chart-img" />
+        </div>
+        <div class="card">
+          <h3>Auxiliary Memory &amp; Precision@5 (1k–500k)</h3>
+          <img id="memChartImg" src="/charts/memory_precision_chart.png" alt="Peak auxiliary memory and precision chart" class="chart-img" />
+        </div>
+      </div>
+
+      <div class="card mt-24">
+        <h3>Full Benchmark Table — Single-Threaded JDK 17 (Shared Dataset)</h3>
+        <div class="table-wrap">
+          <table id="benchJavaTable"></table>
+        </div>
+        <p class="note">
+          <strong>Engineering Note:</strong> Our live API server is written in zero-dependency Python 3.13 for clarity and readability.
+          Because running 250M naive DP evaluations at V = 500,000 (100 queries × 5 repeats) takes ~55 minutes in pure Python,
+          we ran the identical Naive &amp; Optimized algorithms single-threaded in JDK 17 (<code>benchmark/BenchmarkRunner.java</code>)
+          on the exact same generated dataset files, and also recorded Python runtime numbers below for direct comparison.
+        </p>
+      </div>
+
+      <div class="card mt-24" id="benchPythonCard">
+        <h3>Live API Runtime Table — Python 3.13 (with <code>tracemalloc</code>)</h3>
+        <div class="table-wrap">
+          <table id="benchPythonTable"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: PDF EXERCISE & DICTIONARY DISTRIBUTION -->
+    <section id="tab-exercise" class="panel">
+      <div class="section-head">
+        <div>
+          <h2>Worked-Out Specification Examples &amp; Edge Cases</h2>
+          <p class="muted">
+            Every result below is computed live by our core algorithm — not hardcoded.
+          </p>
+        </div>
+      </div>
+
+      <div id="exerciseGrid" class="exercise-grid"></div>
+
+      <div class="card mt-24">
+        <h3>Dictionary Word-Length Distribution (Why Length Filtering Works)</h3>
+        <p class="muted">
+          For threshold <code>T</code>, only bars inside <code>[M − T, M + T]</code> are evaluated by DP.
+          Every other bar is safely discarded in <code>O(1)</code> per word!
+        </p>
+        <div id="histChart" class="hist-chart"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div>
+      <strong>ShopSmart AutoCorrect</strong> — Faithful edit-distance model for e-commerce search (not claiming to replicate Amazon/Flipkart's full production ML stack).
+    </div>
+    <div class="footer-team">
+      Team 7: Yashwanthi Nagapuri (25315A6709) • Kadipikonda Anusha (24311A05GV) • N Nikhil (24311A05EA)
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
