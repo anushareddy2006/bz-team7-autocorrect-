@@ -1,0 +1,46 @@
+{
+  "runtime": "Python 3.13.3 (matches live API server)",
+  "max_distance": 2,
+  "queries_per_size": 100,
+  "repeats": 5,
+  "results": [
+    {
+      "dictionary_size": 1000,
+      "naive_avg_latency_ms": 10.38,
+      "optimized_avg_latency_ms": 3.51,
+      "latency_reduction_pct": 66.13,
+      "speedup_x": 2.95,
+      "naive_total_dp_calculations": 100000,
+      "optimized_total_dp_calculations": 41290,
+      "candidates_eliminated": 58710,
+      "elimination_pct": 58.71,
+      "naive_dp_cells": 5515920,
+      "optimized_dp_cells": 2124192,
+      "dp_cells_saved_pct": 61.49,
+      "naive_tracemalloc_peak_mb": 0.00475,
+      "optimized_tracemalloc_peak_mb": 0.0024,
+      "precision_at_5_pct": 100.0,
+      "no_match_accuracy_pct": 100.0,
+      "identical_outputs": true
+    },
+    {
+      "dictionary_size": 10000,
+      "naive_avg_latency_ms": 125.11,
+      "optimized_avg_latency_ms": 39.37,
+      "latency_reduction_pct": 68.53,
+      "speedup_x": 3.18,
+      "naive_total_dp_calculations": 1000000,
+      "optimized_total_dp_calculations": 365549,
+      "candidates_eliminated": 634451,
+      "elimination_pct": 63.45,
+      "naive_dp_cells": 70403415,
+      "optimized_dp_cells": 24914877,
+      "dp_cells_saved_pct": 64.61,
+      "naive_tracemalloc_peak_mb": 0.00363,
+      "optimized_tracemalloc_peak_mb": 0.00228,
+      "precision_at_5_pct": 100.0,
+      "no_match_accuracy_pct": 100.0,
+      "identical_outputs": true
+    }
+  ]
+}
