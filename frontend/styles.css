@@ -345,3 +345,23 @@ tbody tr:hover { background: #f8fafc; }
 .hist-count { font-size: 0.68rem; color: var(--muted); margin-bottom: 3px; }
 .hist-len { font-size: 0.74rem; font-weight: 700; margin-top: 4px; color: var(--navy); }
 
+.team-section {
+  margin-top: 24px;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.team-section h2 { margin: 0 0 12px; font-size: 1.15rem; }
+.team-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.team-card {
+  padding: 14px 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.team-card h3 { margin: 0; color: var(--navy); font-size: 0.98rem; }
+.team-card p { margin: 5px 0 0; color: var(--muted); font-size: 0.86rem; }
+@media (max-width: 820px) { .team-grid { grid-template-columns: 1fr; } }
+

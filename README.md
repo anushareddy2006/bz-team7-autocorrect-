@@ -5,9 +5,9 @@
 
 | Roll Number | Name | Role |
 |---|---|---|
-| `25315A6709` | **Yashwanthi Nagapuri** | STAR Pitch, Core Algorithm & Testing |
-| `24311A05GV` | **Kadipikonda Anusha** | Live Demo, API Integration & ShopSmart UI |
-| `24311A05EA` | **N Nikhil** | Benchmarking, Charts & Complexity / Q&A |
+| `25315A6709` | **Yashwanthi Nagapuri** | Benchmarking & Results |
+| `24311A05GV` | **Kadipikonda Anusha** | GitHub Documentation & Frontend Development |
+| `24311A05EA` | **N Nikhil** | Data Generation & Core Algorithm |
 
 > **Honest Scope Note:** Production search engines like Amazon and Flipkart combine edit distance with query logs, language models, phonetic matching, keyboard proximity, and personalization. This project is a **faithful, measurable model of the Levenshtein Edit-Distance DP mechanism** with length-based candidate filtering and rolling-row space optimization — not a claim to reproduce any company's exact production stack.
 
