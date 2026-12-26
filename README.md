@@ -11,9 +11,7 @@
 
 > **Honest Scope Note:** Production search engines like Amazon and Flipkart combine edit distance with query logs, language models, phonetic matching, keyboard proximity, and personalization. This project is a **faithful, measurable model of the Levenshtein Edit-Distance DP mechanism** with length-based candidate filtering and rolling-row space optimization — not a claim to reproduce any company's exact production stack.
 
-The live demo catalog contains **140 sample products across eight categories**, with product names and tags included in the live spelling dictionary. Product prices, ratings, and review counts are illustrative demo data, not current marketplace listings.
-
-Interactive search suggestions use a separate catalog-derived vocabulary, so corrections are limited to product, brand, category, and tag terms. The full 10,000-word dictionary remains available for dictionary statistics; the benchmark datasets are unchanged.
+The live demo catalog contains **140 sample products across eight categories**. Product prices, ratings, and review counts are illustrative demo data, not current marketplace listings. Live spelling suggestions use a separate **454-term product vocabulary** derived from catalog names, brands, categories, and tags. The general **10,000-word dictionary** is used for dictionary statistics; benchmark datasets are stored separately.
 
 ---
 
@@ -23,9 +21,9 @@ When shoppers mistype a brand or product query (e.g., `"amazom"`, `"smartphome"`
 1. Accepts a user's search query and a user-entered non-negative integer edit-distance threshold `T` (default `T = 2`; no fixed 1/2/3 choice list).
 2. Identifies valid dictionary candidates and computes their **Levenshtein edit distance**.
 3. Ranks matches by **edit distance ASC**, breaking ties by **word frequency DESC** (and alphabetically for determinism).
-4. Displays a clickable **"Did you mean?"** suggestion **without silently auto-correcting** the user's query — exact product retrieval runs strictly on what the user typed unless they click the suggestion.
+4. Displays a clickable **"Did you mean?"** suggestion without silently changing the user's search. Product results initially match the exact query. After a search, the Naive vs Optimized panel automatically compares the typed word with its top-ranked correction; selecting a different suggestion updates the comparison and searches for that selected term.
 
-We implement **two approaches side by side** and verify that both produce **100% identical top-5 outputs** across all unit tests and dictionary sizes up to **500,000 words**.
+The checked-in benchmark results report identical top-5 outputs for the Naive and Optimized approaches at every tested dictionary size, up to **500,000 words**.
 
 ---
 
@@ -93,14 +91,16 @@ Precision@5; it is not labeled as Precision@5.
 
 *Output equivalence check: `identical_outputs = true` at every single dictionary size (1k, 10k, 50k, 100k, 500k).*
 
-### Matching Live API Runtime Benchmark — Python 3.13 (`benchmark/benchmark.py`)
+### Python Runtime Benchmark (`benchmark/benchmark.py`)
 
 | Dictionary Size (`V`) | Naive Avg (ms) | Opt Avg (ms) | Speedup | Latency Reduction | Eliminated | Naive `tracemalloc` Peak | Opt `tracemalloc` Peak | Precision@5 |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | **1,000** | 14.26 ms | **4.75 ms** | **3.00×** | 66.70% | 58.71% | 0.00487 MB | **0.00247 MB** | **17.60%** |
 | **10,000** | 261.67 ms | **82.80 ms** | **3.16×** | 68.36% | 63.45% | 0.00375 MB | **0.00237 MB** | **17.60%** |
 
-> **Why two benchmark files?** Our live API server is written in zero-dependency Python 3.13 so every line is easy to read, explain, and deploy. Because executing 250M naive DP evaluations at `V = 500,000` (100 queries × 5 repeats) takes a long time in pure Python, we also implemented the same algorithm single-threaded in Java (`benchmark/BenchmarkRunner.java`) using the **same dataset files** so every required size up to 500,000 words is measured.
+> **Why two benchmark files?** The live API is implemented in zero-dependency Python. Running the 500,000-word naive benchmark over 100 queries for five repetitions is substantially slower in pure Python, so the single-threaded Java runner uses the **same dataset files** to measure all required sizes. The checked-in Python results capture a Python 3.11.9 run; the Render deployment configuration currently specifies Python 3.13.3.
+
+The checked-in Python results record Python **3.11.9** and cover 1,000 and 10,000 words. The Python script defaults to those two sizes; use `--all` to run all five (the 500,000-word naive run is substantially slower). Its `tracemalloc` peak is measured for one longest query against the first 200 dictionary entries, so it is not directly comparable to Java's estimated per-query DP-workspace memory.
 
 ### Benchmark Graphs
 
@@ -138,34 +138,32 @@ Results:
 
 ## 6. Setup & Run Locally (Zero External Dependencies!)
 
-Requires only **Python 3.10+** (JDK 17 optional to re-run the full 500k benchmark or regenerate PNG charts).
+Requires **Python 3.10+** to run the app and tests. **JDK 17+** is optional for the full Java benchmark and chart generation. No third-party Python packages are required.
 
 ```powershell
-# 1. Run core algorithm unit tests (includes Sample 1, Sample 2, Exercise, edge cases)
+# Run the algorithm tests and product-vocabulary test
 python -m unittest algorithm/test_autocorrect.py -v
+python -m unittest data/test_catalog_generator.py -v
 
-# 2. (Optional) Regenerate catalog, 10k API dictionary, and shared 500k benchmark dataset
+# Optional: regenerate the catalog, dictionaries, and shared benchmark datasets.
+# This rewrites the generated data files under data/ and benchmark/datasets/.
 python data/catalog_generator.py
 
-# 3. Start the ShopSmart API + Web UI
+# Start the API and web UI
 python backend/server.py
 # Open http://localhost:8000 in your browser!
 ```
 
-To re-run the benchmarks and regenerate PNG charts:
+To re-run the full Java benchmark and regenerate the summary charts:
 ```powershell
 # Full-size Java benchmark (all five sizes, 100 queries x 5 repeats)
 javac benchmark\BenchmarkRunner.java
 java -cp benchmark BenchmarkRunner
 
-# Four detailed plots from the measured per-query CSV report
-javac benchmark\DetailedChartGenerator.java
-java "-Djava.awt.headless=true" -cp benchmark DetailedChartGenerator
-
-# Optional Python API runtime benchmark (1k & 10k, 100 queries x 5 repeats)
+# Python benchmark (1k and 10k by default; add --all to include all five sizes)
 python benchmark/benchmark.py
 
-# Regenerate the original summary charts, architecture diagram, and 1-slide deck
+# Regenerate the summary charts, architecture diagram, and one-slide image
 javac -encoding UTF-8 benchmark/ChartGenerator.java
 java "-Djava.awt.headless=true" -cp benchmark ChartGenerator
 ```
@@ -177,13 +175,15 @@ Timing includes dictionary scanning, distance calculation, candidate collection,
 and ranking, but excludes dataset loading and JIT warmup. Its auxiliary-memory
 metric is an explicit estimate of peak Levenshtein DP workspace (not total JVM
 heap usage), using the documented Java array-size assumptions in the JSON.
-The detailed chart generator reads that measured CSV and writes four PNGs to
-`benchmark/graphs/`.
+The two benchmark charts displayed in the app are generated from the Java results
+and saved as `benchmark/benchmark_chart.png` and
+`benchmark/memory_precision_chart.png`.
 
 ### API Endpoints
 - `GET /api/health` — Server status, Team 7 info, dictionary & catalog counts
+- `GET /api/products?q=phone&category=Mobiles` — Catalog browsing and product filtering
 - `GET /api/search?q=wireles+headfones&maxDistance=2&topK=5` — Product search + non-destructive `"Did you mean?"`; `maxDistance` accepts any non-negative integer
-- `GET /api/compare?q=smartphome&maxDistance=2` — Live side-by-side Naive vs Optimized race
+- `GET /api/compare?q=smartphome&maxDistance=2` — Side-by-side Naive vs Optimized metrics on the product vocabulary
 - `GET /api/trace?a=amazom&b=amazon` — Full DP matrix + optimal edit operations + memory comparison
 - `GET /api/exercise` — Live computed PDF examples & `"recieve"` exercise
 - `GET /api/benchmark` — Measured `results_java.json` & `results_python.json`
@@ -193,15 +193,16 @@ The detailed chart generator reads that measured CSV and writes four PNGs to
 
 ## 7. Deployment
 
-- **Render (Recommended Free Tier):** Connect GitHub repo → Render auto-detects `render.yaml` and serves BOTH API and UI from one URL (`python backend/server.py`).
-- **Railway:** Uses `Procfile` (`web: python backend/server.py`).
+- **Render:** `render.yaml` configures the Python service, generates project data during build, and starts `python backend/server.py` to serve both API and UI.
+- **Railway:** `Procfile` starts `python backend/server.py`.
+- **Vercel:** `vercel.json` serves the static frontend only; it does not configure the Python API server.
 - **Git Commit History:** Follow [docs/GIT_COMMIT_PLAN.md](docs/GIT_COMMIT_PLAN.md) for clean milestone-by-milestone commits.
 
 ---
 
 ## 8. Resume Bullet (Filled with Measured Numbers)
 
-> Developed **ShopSmart AutoCorrect**, an e-commerce spelling-correction engine using Levenshtein Edit-Distance DP with length-based candidate filtering and rolling-row optimization, processing a dictionary of **500,000 words** and reducing average query latency by **89.17%** (**9.23× faster**, from 332.78 ms to 36.04 ms) while eliminating **83.64%** of DP calculations and cutting per-call auxiliary buffer memory by **91.55%**.
+> Developed **ShopSmart AutoCorrect**, an e-commerce spelling-correction engine using Levenshtein DP, length-based candidate filtering, and rolling-row optimization; benchmarked dictionaries up to **500,000 words**, where the optimized approach averaged **35.45 ms/query** versus **352.93 ms/query** for naive search (**9.96× faster**), eliminated **83.64%** of candidate DP calculations, and reduced estimated peak DP workspace by **92.09%**.
 
 ---
 
