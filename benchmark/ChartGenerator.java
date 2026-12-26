@@ -57,8 +57,8 @@ public class ChartGenerator {
             r.naivePeakBytes = getNum(b, "naive_peak_aux_bytes_single");
             r.optPeakBytes = getNum(b, "optimized_peak_aux_bytes_single");
             r.auxSavedPct = getNum(b, "peak_aux_saved_pct");
-            r.naiveAllocMb = getNum(b, "naive_dp_alloc_mb_per_query");
-            r.optAllocMb = getNum(b, "optimized_dp_alloc_mb_per_query");
+            r.naiveAllocMb = getNum(b, "naive_peak_aux_mb_single") * 1024.0;
+            r.optAllocMb = getNum(b, "optimized_peak_aux_mb_single") * 1024.0;
             r.precisionAt5 = getNum(b, "precision_at_5_pct");
             r.noMatchAcc = getNum(b, "no_match_accuracy_pct");
             list.add(r);
@@ -258,7 +258,7 @@ public class ChartGenerator {
         }
         g.setColor(MUTED);
         g.setFont(new Font("SansSerif", Font.BOLD, 11));
-        g.drawString("MB / query", x + 14, py - 10);
+        g.drawString("KB / query", x + 14, py - 10);
 
         int n = rows.size();
         int groupW = pw / n;
@@ -275,7 +275,7 @@ public class ChartGenerator {
 
             g.setFont(new Font("SansSerif", Font.BOLD, 11));
             g.setColor(RED);
-            String ns = String.format("%.0f", r.naiveAllocMb);
+            String ns = String.format("%.1f", r.naiveAllocMb);
             g.drawString(ns, cx - barW / 2 - 3 - g.getFontMetrics().stringWidth(ns) / 2, py + ph - nh - 6);
             g.setColor(GREEN);
             String os = String.format("%.1f", r.optAllocMb);
@@ -293,7 +293,7 @@ public class ChartGenerator {
 
         g.setColor(MUTED);
         g.setFont(new Font("SansSerif", Font.BOLD, 12));
-        String cap = "Dictionary Size (V) — Total DP Buffer Allocated per Query (MB)";
+        String cap = "Dictionary Size (V) — Peak DP Auxiliary Workspace per Query (KB)";
         g.drawString(cap, px + (pw - g.getFontMetrics().stringWidth(cap)) / 2, py + ph + 46);
     }
 
@@ -415,8 +415,8 @@ public class ChartGenerator {
         g.drawString("O(M × L) full 2D matrix vs O(min(M, L)) rolling rows • Identical top-5 outputs verified at every dictionary size", 42, 68);
 
         drawBarComparison(g, 32, 112, 756, 496,
-                "DP Buffer Memory Allocated per Query",
-                "Red: Full matrix allocation • Green: Length-filtered rolling rows",
+                "Peak DP Auxiliary Workspace per Query",
+                "Red: Estimated naive matrix workspace • Green: estimated rolling-row workspace",
                 rows);
 
         drawEliminationChart(g, 812, 112, 756, 496, rows);

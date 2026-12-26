@@ -141,7 +141,9 @@ def main() -> None:
             "dp_cells_saved_pct": round((1 - opt_cells / naive_cells) * 100, 2),
             "naive_tracemalloc_peak_mb": round(naive_peak_bytes / (1024 * 1024), 5),
             "optimized_tracemalloc_peak_mb": round(opt_peak_bytes / (1024 * 1024), 5),
-            "precision_at_5_pct": round(hits * 100 / correctable, 2),
+            "precision_at_5_pct": round(hits * 100 / (len(queries) * top_k), 2),
+            "precision_denominator": len(queries) * top_k,
+            "top5_hit_rate_pct": round(hits * 100 / correctable, 2) if correctable else 0.0,
             "no_match_accuracy_pct": round(no_match_ok * 100 / uncorrectable, 2),
             "identical_outputs": identical,
         })

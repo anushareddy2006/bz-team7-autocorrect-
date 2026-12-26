@@ -1,4 +1,3 @@
-
 """Core AutoCorrect algorithm package for Team 7 (BZ Project)."""
 
 from .autocorrect import (
@@ -24,4 +23,3 @@ __all__ = [
     "search_optimized",
     "search_phrase_optimized",
 ]
-

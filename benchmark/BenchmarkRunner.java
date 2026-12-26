@@ -50,6 +50,81 @@ public class BenchmarkRunner {
         }
     }
 
+    static final class QueryRun {
+        final double executionTimeMs;
+        final long dpCalculations;
+        final long dpCells;
+        final long candidatesEliminated;
+        final long peakAuxCells;
+        final long peakAuxBytes;
+        final List<Match> top;
+
+        QueryRun(double executionTimeMs, long dpCalculations, long dpCells,
+                 long candidatesEliminated, long peakAuxCells, long peakAuxBytes, List<Match> top) {
+            this.executionTimeMs = executionTimeMs;
+            this.dpCalculations = dpCalculations;
+            this.dpCells = dpCells;
+            this.candidatesEliminated = candidatesEliminated;
+            this.peakAuxCells = peakAuxCells;
+            this.peakAuxBytes = peakAuxBytes;
+            this.top = top;
+        }
+    }
+
+    static final class RunStats {
+        final List<QueryRun> queryRuns = new ArrayList<>();
+        double totalExecutionTimeMs;
+        long dpCalculations;
+        long dpCells;
+        long candidatesEliminated;
+        long peakAuxCells;
+        long peakAuxBytes;
+        int precisionHits;
+        int correctableQueries;
+        int noMatchCorrect;
+        int uncorrectableQueries;
+
+        void add(QueryRun queryRun, Query query) {
+            queryRuns.add(queryRun);
+            totalExecutionTimeMs += queryRun.executionTimeMs;
+            dpCalculations += queryRun.dpCalculations;
+            dpCells += queryRun.dpCells;
+            candidatesEliminated += queryRun.candidatesEliminated;
+            peakAuxCells = Math.max(peakAuxCells, queryRun.peakAuxCells);
+            peakAuxBytes = Math.max(peakAuxBytes, queryRun.peakAuxBytes);
+
+            if ("__NONE__".equals(query.expected)) {
+                uncorrectableQueries++;
+                if (queryRun.top.isEmpty()) noMatchCorrect++;
+            } else {
+                correctableQueries++;
+                for (Match match : queryRun.top) {
+                    if (match.word.equals(query.expected)) {
+                        precisionHits++;
+                        break;
+                    }
+                }
+            }
+        }
+
+        double averageQueryTimeMs(int queryCount) {
+            return totalExecutionTimeMs / queryCount;
+        }
+
+        double precisionAt5Pct() {
+            int retrievedSlots = queryRuns.size() * TOP_K;
+            return retrievedSlots == 0 ? 0.0 : precisionHits * 100.0 / retrievedSlots;
+        }
+
+        double top5HitRatePct() {
+            return correctableQueries == 0 ? 0.0 : precisionHits * 100.0 / correctableQueries;
+        }
+
+        double noMatchAccuracyPct() {
+            return uncorrectableQueries == 0 ? 0.0 : noMatchCorrect * 100.0 / uncorrectableQueries;
+        }
+    }
+
     static final class Match implements Comparable<Match> {
         final String word;
         final int dist;
@@ -128,14 +203,15 @@ public class BenchmarkRunner {
         return new ArrayList<>(matches.subList(0, k));
     }
 
-    // Analytical byte estimate for DP auxiliary buffers (int = 4 bytes + 2D row object overhead ~16B on 64-bit JVM)
+    // Estimated DP workspace: 4-byte ints, 16-byte array headers, and 8-byte row references.
     static long fullMatrixBytes(int m, int n) {
-        return ((long) (m + 1) * (n + 1) * 4L) + ((long) (m + 1) * 16L) + 16L;
+        long rows = m + 1L;
+        return rows * (n + 1L) * 4L + rows * 16L + 16L + rows * 8L;
     }
 
     static long rollingRowBytes(int m, int n) {
         int minLen = Math.min(m, n);
-        return (2L * (minLen + 1) * 4L) + 32L;
+        return 2L * ((minLen + 1L) * 4L + 16L);
     }
 
     static Entry[] loadDict(Path path, int maxSize) throws IOException {
@@ -168,17 +244,199 @@ public class BenchmarkRunner {
         return list;
     }
 
+    static QueryRun runNaive(Entry[] dictionary, Query query) {
+        long start = System.nanoTime();
+        List<Match> matches = new ArrayList<>();
+        long dpCells = 0;
+        long peakAuxCells = 0;
+        long peakAuxBytes = 0;
+        for (Entry entry : dictionary) {
+            int distance = levenshteinFullMatrix(query.chars, entry.chars);
+            dpCells += (long) query.len * entry.len;
+            peakAuxCells = Math.max(peakAuxCells, (query.len + 1L) * (entry.len + 1L));
+            peakAuxBytes = Math.max(peakAuxBytes, fullMatrixBytes(query.len, entry.len));
+            if (distance <= MAX_DISTANCE) matches.add(new Match(entry.word, distance, entry.freq));
+        }
+        List<Match> top = topK(matches, TOP_K);
+        double elapsedMs = (System.nanoTime() - start) / 1_000_000.0;
+        return new QueryRun(elapsedMs, dictionary.length, dpCells, 0, peakAuxCells, peakAuxBytes, top);
+    }
+
+    static QueryRun runOptimized(Entry[] dictionary, Query query) {
+        long start = System.nanoTime();
+        List<Match> matches = new ArrayList<>();
+        int minLen = query.len - MAX_DISTANCE;
+        int maxLen = query.len + MAX_DISTANCE;
+        long dpCalculations = 0;
+        long dpCells = 0;
+        long candidatesEliminated = 0;
+        long peakAuxCells = 0;
+        long peakAuxBytes = 0;
+        for (Entry entry : dictionary) {
+            if (entry.len < minLen || entry.len > maxLen) {
+                candidatesEliminated++;
+                continue;
+            }
+            int distance = levenshteinRollingRows(query.chars, entry.chars);
+            dpCalculations++;
+            dpCells += (long) query.len * entry.len;
+            peakAuxCells = Math.max(peakAuxCells, 2L * (Math.min(query.len, entry.len) + 1L));
+            peakAuxBytes = Math.max(peakAuxBytes, rollingRowBytes(query.len, entry.len));
+            if (distance <= MAX_DISTANCE) matches.add(new Match(entry.word, distance, entry.freq));
+        }
+        List<Match> top = topK(matches, TOP_K);
+        double elapsedMs = (System.nanoTime() - start) / 1_000_000.0;
+        return new QueryRun(elapsedMs, dpCalculations, dpCells, candidatesEliminated,
+                peakAuxCells, peakAuxBytes, top);
+    }
+
+    static boolean equivalent(List<Match> left, List<Match> right) {
+        if (left.size() != right.size()) return false;
+        for (int i = 0; i < left.size(); i++) {
+            Match a = left.get(i);
+            Match b = right.get(i);
+            if (!a.word.equals(b.word) || a.dist != b.dist || a.freq != b.freq) return false;
+        }
+        return true;
+    }
+
+    static boolean precisionHit(QueryRun queryRun, Query query) {
+        if ("__NONE__".equals(query.expected)) return false;
+        for (Match match : queryRun.top) {
+            if (match.word.equals(query.expected)) return true;
+        }
+        return false;
+    }
+
+    static String jsonString(String value) {
+        StringBuilder out = new StringBuilder("\"");
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"': out.append("\\\""); break;
+                case '\\': out.append("\\\\"); break;
+                case '\n': out.append("\\n"); break;
+                case '\r': out.append("\\r"); break;
+                case '\t': out.append("\\t"); break;
+                default:
+                    if (c < 0x20) out.append(String.format(Locale.US, "\\u%04x", (int) c));
+                    else out.append(c);
+            }
+        }
+        return out.append('"').toString();
+    }
+
+    static String csv(String value) {
+        return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
+
+    static void appendQueryTimingsJson(StringBuilder json, RunStats stats, List<Query> queries) {
+        json.append("          \"query_timings\": [\n");
+        for (int i = 0; i < stats.queryRuns.size(); i++) {
+            QueryRun queryRun = stats.queryRuns.get(i);
+            Query query = queries.get(i);
+            json.append("            {\"query_index\": ").append(i + 1)
+                    .append(", \"query\": ").append(jsonString(query.text))
+                    .append(", \"expected\": ").append(jsonString(query.expected))
+                    .append(", \"execution_time_ms\": ").append(fmtMs(queryRun.executionTimeMs))
+                    .append(", \"dp_calculations\": ").append(queryRun.dpCalculations)
+                    .append(", \"dp_cells_computed\": ").append(queryRun.dpCells)
+                    .append(", \"candidates_eliminated\": ").append(queryRun.candidatesEliminated)
+                    .append(", \"peak_auxiliary_dp_cells\": ").append(queryRun.peakAuxCells)
+                    .append(", \"peak_auxiliary_memory_bytes_estimated\": ").append(queryRun.peakAuxBytes)
+                    .append(", \"precision_hit\": ").append(precisionHit(queryRun, query))
+                    .append(", \"query_precision_at_5_pct\": ")
+                    .append(fmt(precisionHit(queryRun, query) ? 100.0 / TOP_K : 0.0))
+                    .append(", \"no_match_correct\": ")
+                    .append("__NONE__".equals(query.expected) && queryRun.top.isEmpty())
+                    .append(", \"top5\": [");
+            for (int j = 0; j < queryRun.top.size(); j++) {
+                Match match = queryRun.top.get(j);
+                if (j > 0) json.append(", ");
+                json.append("{\"word\": ").append(jsonString(match.word))
+                        .append(", \"edit_distance\": ").append(match.dist)
+                        .append(", \"frequency\": ").append(match.freq).append("}");
+            }
+            json.append("]}").append(i < stats.queryRuns.size() - 1 ? "," : "").append("\n");
+        }
+        json.append("          ]\n");
+    }
+
+    static void appendRunJson(StringBuilder json, String approach, int repetition,
+                              RunStats stats, int queryCount, boolean equivalentOutputs,
+                              List<Query> queries) {
+        json.append("        {\"approach\": ").append(jsonString(approach))
+                .append(", \"repetition\": ").append(repetition)
+                .append(", \"total_execution_time_ms\": ").append(fmtMs(stats.totalExecutionTimeMs))
+                .append(", \"average_query_time_ms\": ").append(fmtMs(stats.averageQueryTimeMs(queryCount)))
+                .append(", \"dp_calculations\": ").append(stats.dpCalculations)
+                .append(", \"dp_cells_computed\": ").append(stats.dpCells)
+                .append(", \"candidates_eliminated\": ").append(stats.candidatesEliminated)
+                .append(", \"peak_auxiliary_dp_cells\": ").append(stats.peakAuxCells)
+                .append(", \"peak_auxiliary_memory_bytes_estimated\": ").append(stats.peakAuxBytes)
+                .append(", \"precision_hits\": ").append(stats.precisionHits)
+                .append(", \"precision_denominator\": ").append(queryCount * TOP_K)
+                .append(", \"correctable_queries\": ").append(stats.correctableQueries)
+                .append(", \"precision_at_5_pct\": ").append(fmt(stats.precisionAt5Pct()))
+                .append(", \"top5_hit_rate_pct\": ").append(fmt(stats.top5HitRatePct()))
+                .append(", \"uncorrectable_queries\": ").append(stats.uncorrectableQueries)
+                .append(", \"no_match_rejected_correctly\": ").append(stats.noMatchCorrect)
+                .append(", \"no_match_accuracy_pct\": ").append(fmt(stats.noMatchAccuracyPct()))
+                .append(", \"equivalent_outputs\": ").append(equivalentOutputs).append(",\n");
+        appendQueryTimingsJson(json, stats, queries);
+        json.append("        }");
+    }
+
+    static void appendCsvRows(StringBuilder csv, int dictionarySize, String approach,
+                              int repetition, RunStats stats, List<Query> queries,
+                              boolean equivalentOutputs) {
+        for (int i = 0; i < stats.queryRuns.size(); i++) {
+            QueryRun queryRun = stats.queryRuns.get(i);
+            Query query = queries.get(i);
+            csv.append(dictionarySize).append(',')
+                    .append(approach).append(',')
+                    .append(repetition).append(',')
+                    .append(i + 1).append(',')
+                    .append(csv(query.text)).append(',')
+                    .append(csv(query.expected)).append(',')
+                    .append(fmtMs(queryRun.executionTimeMs)).append(',')
+                    .append(fmtMs(stats.totalExecutionTimeMs)).append(',')
+                    .append(fmtMs(stats.averageQueryTimeMs(queries.size()))).append(',')
+                    .append(queryRun.dpCalculations).append(',')
+                    .append(queryRun.dpCells).append(',')
+                    .append(queryRun.candidatesEliminated).append(',')
+                    .append(queryRun.peakAuxCells).append(',')
+                    .append(queryRun.peakAuxBytes).append(',')
+                    .append(precisionHit(queryRun, query)).append(',')
+                    .append(fmt(precisionHit(queryRun, query) ? 100.0 / TOP_K : 0.0)).append(',')
+                    .append(stats.precisionHits).append(',')
+                    .append(queries.size() * TOP_K).append(',')
+                    .append(stats.correctableQueries).append(',')
+                    .append(fmt(stats.precisionAt5Pct())).append(',')
+                    .append(fmt(stats.top5HitRatePct())).append(',')
+                    .append("__NONE__".equals(query.expected) && queryRun.top.isEmpty()).append(',')
+                    .append(stats.noMatchCorrect).append(',')
+                    .append(stats.uncorrectableQueries).append(',')
+                    .append(fmt(stats.noMatchAccuracyPct())).append(',')
+                    .append(equivalentOutputs).append('\n');
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path root = Paths.get("").toAbsolutePath();
         Path dictPath = root.resolve("benchmark/datasets/dict_500k.tsv");
         Path queryPath = root.resolve("benchmark/datasets/queries_100.tsv");
         Path outPath = root.resolve("benchmark/results_java.json");
+        Path csvPath = root.resolve("benchmark/benchmark_report.csv");
 
         System.out.println("Loading 500k dictionary & 100 queries...");
         Entry[] fullDict = loadDict(dictPath, 500000);
         List<Query> queries = loadQueries(queryPath);
         int qCount = queries.size();
         System.out.printf("Loaded %,d words and %d queries.%n", fullDict.length, qCount);
+        if (fullDict.length != 500000 || qCount != 100) {
+            throw new IllegalStateException("Expected 500,000 dictionary words and exactly 100 queries.");
+        }
 
         // Warmup JIT compiler so timings reflect steady-state execution
         Entry[] warmupDict = Arrays.copyOf(fullDict, 2000);
@@ -195,196 +453,205 @@ public class BenchmarkRunner {
         }
 
         StringBuilder json = new StringBuilder();
+        StringBuilder csv = new StringBuilder();
+        StringBuilder detailedRuns = new StringBuilder();
         json.append("{\n");
-        json.append("  \"runtime\": \"Java ").append(System.getProperty("java.version")).append(" (single-threaded, JIT warmed)\",\n");
+        json.append("  \"runtime\": ").append(jsonString("Java " + System.getProperty("java.version")
+                + " (single-threaded, JIT warmed)")).append(",\n");
         json.append("  \"max_distance\": ").append(MAX_DISTANCE).append(",\n");
         json.append("  \"queries_per_size\": ").append(qCount).append(",\n");
         json.append("  \"repeats\": ").append(REPEATS).append(",\n");
         json.append("  \"top_k\": ").append(TOP_K).append(",\n");
+        json.append("  \"timing_unit\": \"milliseconds\",\n");
+        json.append("  \"timing_method\": \"Each query is timed with System.nanoTime around dictionary scanning, distance calculations, candidate collection, and top-k sorting. Dataset loading, JIT warmup, and reporting are excluded. The five repetitions alternate approach order per query.\",\n");
+        json.append("  \"memory_metric\": \"Estimated peak per-query DP auxiliary workspace only; excludes dictionary, query, result-list, and JVM runtime memory. Uses 4-byte integer cells, 16-byte array headers, and 8-byte row references.\",\n");
+        json.append("  \"dictionary_source\": \"benchmark/datasets/dict_500k.tsv (each requested size is the identical prefix of this file)\",\n");
+        json.append("  \"query_source\": \"benchmark/datasets/queries_100.tsv (same 100 ordered queries for both approaches)\",\n");
+        json.append("  \"ranking\": \"edit distance ascending, frequency descending, word alphabetical\",\n");
+        json.append("  \"precision_at_5_definition\": \"Expected word is the sole relevant result for correctable queries; __NONE__ queries have zero relevant results. Precision@5 is total relevant results in top five divided by (all queries including uncorrectable queries × 5), expressed as a percentage.\",\n");
         json.append("  \"results\": [\n");
+        csv.append("dictionary_size,approach,repetition,query_index,query,expected,query_execution_time_ms,total_execution_time_100_queries_ms,average_query_time_ms,dp_calculations,dp_cells_computed,candidates_eliminated,peak_auxiliary_dp_cells,peak_auxiliary_memory_bytes_estimated,precision_hit,query_precision_at_5_pct,precision_hits,precision_denominator,correctable_queries,precision_at_5_pct,top5_hit_rate_pct,no_match_correct,no_match_rejected_correctly,uncorrectable_queries,no_match_accuracy_pct,equivalent_outputs\n");
 
         for (int sIdx = 0; sIdx < DICT_SIZES.length; sIdx++) {
             int size = DICT_SIZES[sIdx];
             System.out.printf("%n=== Benchmarking V = %,d (%d queries x %d repeats) ===%n", size, qCount, REPEATS);
 
-            double[] naiveRunAvgMs = new double[REPEATS];
-            double[] optRunAvgMs = new double[REPEATS];
-
-            long naiveDpCalcs = 0;
-            long optDpCalcs = 0;
-            long optEliminated = 0;
-            long naiveDpCells = 0;
-            long optDpCells = 0;
-            long naivePeakAuxBytesSingle = 0;
-            long optPeakAuxBytesSingle = 0;
-            long naiveAllocTotalBytesPerQuerySum = 0;
-            long optAllocTotalBytesPerQuerySum = 0;
-            int correctableCount = 0;
-            int precisionHitsCorrectable = 0;
-            int uncorrectableCount = 0;
-            int noMatchCorrect = 0;
-            boolean allIdentical = true;
+            Entry[] dictionary = Arrays.copyOf(fullDict, size);
+            List<RunStats> naiveRuns = new ArrayList<>();
+            List<RunStats> optimizedRuns = new ArrayList<>();
+            List<Boolean> equivalentRuns = new ArrayList<>();
 
             for (int r = 0; r < REPEATS; r++) {
-                long naiveNs = 0;
-                long optNs = 0;
-
+                RunStats naiveStats = new RunStats();
+                RunStats optimizedStats = new RunStats();
+                boolean allIdentical = true;
                 for (int qi = 0; qi < qCount; qi++) {
                     Query q = queries.get(qi);
-                    List<Match> naiveMatches = new ArrayList<>();
-                    List<Match> optMatches = new ArrayList<>();
-
-                    // Naive pass
-                    long t0 = System.nanoTime();
-                    for (int i = 0; i < size; i++) {
-                        Entry e = fullDict[i];
-                        int dist = levenshteinFullMatrix(q.chars, e.chars);
-                        if (dist <= MAX_DISTANCE) {
-                            naiveMatches.add(new Match(e.word, dist, e.freq));
-                        }
-                        if (r == 0) {
-                            naiveDpCalcs++;
-                            naiveDpCells += (long) q.len * e.len;
-                            long b = fullMatrixBytes(q.len, e.len);
-                            if (b > naivePeakAuxBytesSingle) naivePeakAuxBytesSingle = b;
-                            naiveAllocTotalBytesPerQuerySum += b;
-                        }
+                    QueryRun naiveQuery;
+                    QueryRun optimizedQuery;
+                    if ((r + qi) % 2 == 0) {
+                        naiveQuery = runNaive(dictionary, q);
+                        optimizedQuery = runOptimized(dictionary, q);
+                    } else {
+                        optimizedQuery = runOptimized(dictionary, q);
+                        naiveQuery = runNaive(dictionary, q);
                     }
-                    List<Match> naiveTop = topK(naiveMatches, TOP_K);
-                    naiveNs += (System.nanoTime() - t0);
-
-                    // Optimized pass (length filter + rolling rows)
-                    int minLen = q.len - MAX_DISTANCE;
-                    int maxLen = q.len + MAX_DISTANCE;
-                    long t1 = System.nanoTime();
-                    for (int i = 0; i < size; i++) {
-                        Entry e = fullDict[i];
-                        if (e.len < minLen || e.len > maxLen) {
-                            if (r == 0) optEliminated++;
-                            continue;
-                        }
-                        int dist = levenshteinRollingRows(q.chars, e.chars);
-                        if (dist <= MAX_DISTANCE) {
-                            optMatches.add(new Match(e.word, dist, e.freq));
-                        }
-                        if (r == 0) {
-                            optDpCalcs++;
-                            optDpCells += (long) q.len * e.len;
-                            long b = rollingRowBytes(q.len, e.len);
-                            if (b > optPeakAuxBytesSingle) optPeakAuxBytesSingle = b;
-                            optAllocTotalBytesPerQuerySum += b;
-                        }
-                    }
-                    List<Match> optTop = topK(optMatches, TOP_K);
-                    optNs += (System.nanoTime() - t1);
-
-                    // Correctness & Precision@5 (measured once on r == 0; deterministic)
-                    if (r == 0) {
-                        if (naiveTop.size() != optTop.size()) {
-                            allIdentical = false;
-                        } else {
-                            for (int k = 0; k < naiveTop.size(); k++) {
-                                if (!naiveTop.get(k).word.equals(optTop.get(k).word)
-                                        || naiveTop.get(k).dist != optTop.get(k).dist) {
-                                    allIdentical = false;
-                                    break;
-                                }
-                            }
-                        }
-
-                        if ("__NONE__".equals(q.expected)) {
-                            uncorrectableCount++;
-                            if (optTop.isEmpty()) noMatchCorrect++;
-                        } else {
-                            correctableCount++;
-                            for (Match m : optTop) {
-                                if (m.word.equals(q.expected)) {
-                                    precisionHitsCorrectable++;
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                    naiveStats.add(naiveQuery, q);
+                    optimizedStats.add(optimizedQuery, q);
+                    if (!equivalent(naiveQuery.top, optimizedQuery.top)) allIdentical = false;
                 }
 
-                naiveRunAvgMs[r] = (naiveNs / 1_000_000.0) / qCount;
-                optRunAvgMs[r] = (optNs / 1_000_000.0) / qCount;
-                System.out.printf("  repeat %d/%d -> naive: %.3f ms/q | opt: %.3f ms/q | speedup: %.2fx%n",
-                        r + 1, REPEATS, naiveRunAvgMs[r], optRunAvgMs[r], naiveRunAvgMs[r] / optRunAvgMs[r]);
+                naiveRuns.add(naiveStats);
+                optimizedRuns.add(optimizedStats);
+                equivalentRuns.add(allIdentical);
+                System.out.printf("  repeat %d/%d -> naive: %.3f ms/100q (%.3f ms/q) | optimized: %.3f ms/100q (%.3f ms/q) | identical=%s%n",
+                        r + 1, REPEATS, naiveStats.totalExecutionTimeMs,
+                        naiveStats.averageQueryTimeMs(qCount), optimizedStats.totalExecutionTimeMs,
+                        optimizedStats.averageQueryTimeMs(qCount), allIdentical);
             }
 
-            double naiveAvgMs = mean(naiveRunAvgMs);
-            double optAvgMs = mean(optRunAvgMs);
-            double naiveStdMs = stddev(naiveRunAvgMs, naiveAvgMs);
-            double optStdMs = stddev(optRunAvgMs, optAvgMs);
-            double speedup = naiveAvgMs / optAvgMs;
-            double elimPct = (optEliminated * 100.0) / (naiveDpCalcs);
-            double dpCellsSavedPct = (1.0 - (double) optDpCells / naiveDpCells) * 100.0;
-            double precisionAt5 = (correctableCount > 0) ? (precisionHitsCorrectable * 100.0 / correctableCount) : 0.0;
-            double noMatchAcc = (uncorrectableCount > 0) ? (noMatchCorrect * 100.0 / uncorrectableCount) : 0.0;
-
-            double naiveTotalAllocMbPerQuery = (naiveAllocTotalBytesPerQuerySum / (double) qCount) / (1024.0 * 1024.0);
-            double optTotalAllocMbPerQuery = (optAllocTotalBytesPerQuerySum / (double) qCount) / (1024.0 * 1024.0);
-            double naivePeakAuxMbSingle = naivePeakAuxBytesSingle / (1024.0 * 1024.0);
-            double optPeakAuxMbSingle = optPeakAuxBytesSingle / (1024.0 * 1024.0);
-            double auxMemSavedPct = (1.0 - (double) optPeakAuxBytesSingle / naivePeakAuxBytesSingle) * 100.0;
-            double totalAllocSavedPct = (1.0 - optTotalAllocMbPerQuery / naiveTotalAllocMbPerQuery) * 100.0;
-
-            System.out.printf("  SUMMARY: naive=%.3f ms | opt=%.3f ms | speedup=%.2fx | elim=%.2f%% | dpCellsSaved=%.2f%% | P@5=%.1f%% | identical=%s%n",
-                    naiveAvgMs, optAvgMs, speedup, elimPct, dpCellsSavedPct, precisionAt5, allIdentical);
-
-            json.append("    {\n");
-            json.append("      \"dictionary_size\": ").append(size).append(",\n");
-            json.append("      \"naive_avg_latency_ms\": ").append(fmt(naiveAvgMs)).append(",\n");
-            json.append("      \"naive_std_latency_ms\": ").append(fmt(naiveStdMs)).append(",\n");
-            json.append("      \"optimized_avg_latency_ms\": ").append(fmt(optAvgMs)).append(",\n");
-            json.append("      \"optimized_std_latency_ms\": ").append(fmt(optStdMs)).append(",\n");
-            json.append("      \"latency_reduction_pct\": ").append(fmt((1.0 - optAvgMs / naiveAvgMs) * 100.0)).append(",\n");
-            json.append("      \"speedup_x\": ").append(fmt(speedup)).append(",\n");
-            json.append("      \"naive_total_dp_calculations\": ").append(naiveDpCalcs).append(",\n");
-            json.append("      \"optimized_total_dp_calculations\": ").append(optDpCalcs).append(",\n");
-            json.append("      \"candidates_eliminated\": ").append(optEliminated).append(",\n");
-            json.append("      \"elimination_pct\": ").append(fmt(elimPct)).append(",\n");
-            json.append("      \"naive_dp_cells\": ").append(naiveDpCells).append(",\n");
-            json.append("      \"optimized_dp_cells\": ").append(optDpCells).append(",\n");
-            json.append("      \"dp_cells_saved_pct\": ").append(fmt(dpCellsSavedPct)).append(",\n");
-            json.append("      \"naive_peak_aux_bytes_single\": ").append(naivePeakAuxBytesSingle).append(",\n");
-            json.append("      \"optimized_peak_aux_bytes_single\": ").append(optPeakAuxBytesSingle).append(",\n");
-            json.append("      \"naive_peak_aux_mb_single\": ").append(String.format(Locale.US, "%.6f", naivePeakAuxMbSingle)).append(",\n");
-            json.append("      \"optimized_peak_aux_mb_single\": ").append(String.format(Locale.US, "%.6f", optPeakAuxMbSingle)).append(",\n");
-            json.append("      \"peak_aux_saved_pct\": ").append(fmt(auxMemSavedPct)).append(",\n");
-            json.append("      \"naive_dp_alloc_mb_per_query\": ").append(String.format(Locale.US, "%.4f", naiveTotalAllocMbPerQuery)).append(",\n");
-            json.append("      \"optimized_dp_alloc_mb_per_query\": ").append(String.format(Locale.US, "%.4f", optTotalAllocMbPerQuery)).append(",\n");
-            json.append("      \"dp_alloc_saved_pct\": ").append(fmt(totalAllocSavedPct)).append(",\n");
-            json.append("      \"precision_at_5_pct\": ").append(fmt(precisionAt5)).append(",\n");
-            json.append("      \"precision_hits\": ").append(precisionHitsCorrectable).append(",\n");
-            json.append("      \"correctable_queries\": ").append(correctableCount).append(",\n");
-            json.append("      \"uncorrectable_queries\": ").append(uncorrectableCount).append(",\n");
-            json.append("      \"no_match_rejected_correctly\": ").append(noMatchCorrect).append(",\n");
-            json.append("      \"no_match_accuracy_pct\": ").append(fmt(noMatchAcc)).append(",\n");
-            json.append("      \"identical_outputs\": ").append(allIdentical).append("\n");
-            json.append("    }").append(sIdx < DICT_SIZES.length - 1 ? "," : "").append("\n");
+            if (sIdx > 0) json.append(",\n");
+            appendSizeSummaryJson(json, size, naiveRuns, optimizedRuns, equivalentRuns, queries);
+            appendDetailedApproachRuns(detailedRuns, size, "naive", naiveRuns, equivalentRuns, queries);
+            appendDetailedApproachRuns(detailedRuns, size, "optimized", optimizedRuns, equivalentRuns, queries);
+            appendCsvRowsForRuns(csv, size, "naive", naiveRuns, equivalentRuns, queries);
+            appendCsvRowsForRuns(csv, size, "optimized", optimizedRuns, equivalentRuns, queries);
         }
 
-        json.append("  ]\n");
-        json.append("}\n");
+        json.append("\n  ],\n  \"approach_runs\": [\n")
+                .append(detailedRuns)
+                .append("\n  ]\n}\n");
         Files.writeString(outPath, json.toString(), StandardCharsets.UTF_8);
-        System.out.println("\nSaved full benchmark results -> " + outPath);
+        Files.writeString(csvPath, csv.toString(), StandardCharsets.UTF_8);
+        System.out.println("\nSaved detailed benchmark results -> " + outPath);
+        System.out.println("Saved per-query CSV report -> " + csvPath);
     }
 
-    static double mean(double[] arr) {
-        double s = 0;
-        for (double v : arr) s += v;
-        return s / arr.length;
+    static void appendSizeSummaryJson(StringBuilder json, int size, List<RunStats> naiveRuns,
+                                      List<RunStats> optimizedRuns, List<Boolean> equivalentRuns,
+                                      List<Query> queries) {
+        RunStats naiveFirst = naiveRuns.get(0);
+        RunStats optimizedFirst = optimizedRuns.get(0);
+        double naiveTotalMs = naiveRuns.stream().mapToDouble(run -> run.totalExecutionTimeMs).average().orElse(0.0);
+        double optimizedTotalMs = optimizedRuns.stream().mapToDouble(run -> run.totalExecutionTimeMs).average().orElse(0.0);
+        double naiveAvgMs = naiveTotalMs / queries.size();
+        double optimizedAvgMs = optimizedTotalMs / queries.size();
+        double naiveCellsSavedPct = naiveFirst.dpCells == 0 ? 0.0
+                : (1.0 - (double) optimizedFirst.dpCells / naiveFirst.dpCells) * 100.0;
+        double eliminationPct = naiveFirst.dpCalculations == 0 ? 0.0
+                : optimizedFirst.candidatesEliminated * 100.0 / naiveFirst.dpCalculations;
+        double memorySavedPct = naiveFirst.peakAuxBytes == 0 ? 0.0
+                : (1.0 - (double) optimizedFirst.peakAuxBytes / naiveFirst.peakAuxBytes) * 100.0;
+        boolean allEquivalent = equivalentRuns.stream().allMatch(Boolean::booleanValue);
+        json.append("    {\"dictionary_size\": ").append(size)
+                .append(", \"naive_avg_latency_ms\": ").append(fmt(naiveAvgMs))
+                .append(", \"naive_std_latency_ms\": ").append(fmt(stddev(naiveRuns, naiveAvgMs, queries.size())))
+                .append(", \"optimized_avg_latency_ms\": ").append(fmt(optimizedAvgMs))
+                .append(", \"optimized_std_latency_ms\": ").append(fmt(stddev(optimizedRuns, optimizedAvgMs, queries.size())))
+                .append(", \"latency_reduction_pct\": ").append(fmt((1.0 - optimizedAvgMs / naiveAvgMs) * 100.0))
+                .append(", \"speedup_x\": ").append(fmt(naiveAvgMs / optimizedAvgMs))
+                .append(", \"naive_total_dp_calculations\": ").append(naiveFirst.dpCalculations)
+                .append(", \"optimized_total_dp_calculations\": ").append(optimizedFirst.dpCalculations)
+                .append(", \"candidates_eliminated\": ").append(optimizedFirst.candidatesEliminated)
+                .append(", \"elimination_pct\": ").append(fmt(eliminationPct))
+                .append(", \"naive_dp_cells\": ").append(naiveFirst.dpCells)
+                .append(", \"optimized_dp_cells\": ").append(optimizedFirst.dpCells)
+                .append(", \"dp_cells_saved_pct\": ").append(fmt(naiveCellsSavedPct))
+                .append(", \"naive_peak_aux_bytes_single\": ").append(naiveFirst.peakAuxBytes)
+                .append(", \"optimized_peak_aux_bytes_single\": ").append(optimizedFirst.peakAuxBytes)
+                .append(", \"naive_peak_aux_dp_cells_single\": ").append(naiveFirst.peakAuxCells)
+                .append(", \"optimized_peak_aux_dp_cells_single\": ").append(optimizedFirst.peakAuxCells)
+                .append(", \"naive_peak_aux_mb_single\": ").append(String.format(Locale.US, "%.6f", naiveFirst.peakAuxBytes / (1024.0 * 1024.0)))
+                .append(", \"optimized_peak_aux_mb_single\": ").append(String.format(Locale.US, "%.6f", optimizedFirst.peakAuxBytes / (1024.0 * 1024.0)))
+                .append(", \"peak_aux_saved_pct\": ").append(fmt(memorySavedPct))
+                .append(", \"precision_at_5_pct\": ").append(fmt(optimizedFirst.precisionAt5Pct()))
+                .append(", \"naive_precision_at_5_pct\": ").append(fmt(naiveFirst.precisionAt5Pct()))
+                .append(", \"precision_hits\": ").append(optimizedFirst.precisionHits)
+                .append(", \"precision_denominator\": ").append(queries.size() * TOP_K)
+                .append(", \"top5_hit_rate_pct\": ").append(fmt(optimizedFirst.top5HitRatePct()))
+                .append(", \"correctable_queries\": ").append(optimizedFirst.correctableQueries)
+                .append(", \"uncorrectable_queries\": ").append(optimizedFirst.uncorrectableQueries)
+                .append(", \"no_match_rejected_correctly\": ").append(optimizedFirst.noMatchCorrect)
+                .append(", \"no_match_accuracy_pct\": ").append(fmt(optimizedFirst.noMatchAccuracyPct()))
+                .append(", \"identical_outputs\": ").append(allEquivalent).append("}");
     }
 
-    static double stddev(double[] arr, double m) {
-        double s = 0;
-        for (double v : arr) s += (v - m) * (v - m);
-        return Math.sqrt(s / arr.length);
+    static double stddev(List<RunStats> runs, double averageQueryMs, int queryCount) {
+        double sum = 0.0;
+        for (RunStats run : runs) {
+            double difference = run.averageQueryTimeMs(queryCount) - averageQueryMs;
+            sum += difference * difference;
+        }
+        return Math.sqrt(sum / runs.size());
+    }
+
+    static void appendDetailedApproachRuns(StringBuilder json, int size, String approach,
+                                           List<RunStats> runs, List<Boolean> equivalentRuns,
+                                           List<Query> queries) {
+        if (json.length() > 0) json.append(",\n");
+        RunStats first = runs.get(0);
+        double averageTotalMs = runs.stream().mapToDouble(run -> run.totalExecutionTimeMs).average().orElse(0.0);
+        json.append("    {\"dictionary_size\": ").append(size)
+                .append(", \"approach\": ").append(jsonString(approach))
+                .append(", \"summary\": {")
+                .append("\"average_total_time_100_queries_ms\": ").append(fmtMs(averageTotalMs))
+                .append(", \"average_query_time_ms\": ").append(fmtMs(averageTotalMs / queries.size()))
+                .append(", \"dp_calculations_per_100_queries\": ").append(first.dpCalculations)
+                .append(", \"dp_cells_computed_per_100_queries\": ").append(first.dpCells)
+                .append(", \"candidates_eliminated_per_100_queries\": ").append(first.candidatesEliminated)
+                .append(", \"peak_auxiliary_dp_cells\": ").append(first.peakAuxCells)
+                .append(", \"peak_auxiliary_memory_bytes_estimated\": ").append(first.peakAuxBytes)
+                .append(", \"precision_hits\": ").append(first.precisionHits)
+                .append(", \"precision_denominator\": ").append(queries.size() * TOP_K)
+                .append(", \"correctable_queries\": ").append(first.correctableQueries)
+                .append(", \"precision_at_5_pct\": ").append(fmt(first.precisionAt5Pct()))
+                .append(", \"top5_hit_rate_pct\": ").append(fmt(first.top5HitRatePct()))
+                .append(", \"uncorrectable_queries\": ").append(first.uncorrectableQueries)
+                .append(", \"no_match_rejected_correctly\": ").append(first.noMatchCorrect)
+                .append(", \"no_match_accuracy_pct\": ").append(fmt(first.noMatchAccuracyPct()))
+                .append("}, \"runs\": [\n");
+        for (int i = 0; i < runs.size(); i++) {
+            appendRunJson(json, approach, i + 1, runs.get(i), queries.size(),
+                    equivalentRuns.get(i), queries);
+            json.append(i < runs.size() - 1 ? ",\n" : "\n");
+        }
+        json.append("    ]}");
+    }
+
+    static void appendApproachSummary(StringBuilder json, String name, RunStats first,
+                                      List<RunStats> runs, List<Query> queries) {
+        double averageTotalMs = runs.stream().mapToDouble(run -> run.totalExecutionTimeMs).average().orElse(0.0);
+        json.append("        ").append(jsonString(name)).append(": {")
+                .append("\"average_total_time_100_queries_ms\": ").append(fmtMs(averageTotalMs))
+                .append(", \"average_query_time_ms\": ").append(fmtMs(averageTotalMs / queries.size()))
+                .append(", \"dp_calculations_per_100_queries\": ").append(first.dpCalculations)
+                .append(", \"dp_cells_computed_per_100_queries\": ").append(first.dpCells)
+                .append(", \"candidates_eliminated_per_100_queries\": ").append(first.candidatesEliminated)
+                .append(", \"peak_auxiliary_memory_bytes_estimated\": ").append(first.peakAuxBytes)
+                .append(", \"precision_hits\": ").append(first.precisionHits)
+                .append(", \"precision_denominator\": ").append(queries.size() * TOP_K)
+                .append(", \"correctable_queries\": ").append(first.correctableQueries)
+                .append(", \"precision_at_5_pct\": ").append(fmt(first.precisionAt5Pct()))
+                .append(", \"top5_hit_rate_pct\": ").append(fmt(first.top5HitRatePct()))
+                .append(", \"uncorrectable_queries\": ").append(first.uncorrectableQueries)
+                .append(", \"no_match_rejected_correctly\": ").append(first.noMatchCorrect)
+                .append(", \"no_match_accuracy_pct\": ").append(fmt(first.noMatchAccuracyPct()))
+                .append("}");
+    }
+
+    static void appendCsvRowsForRuns(StringBuilder csv, int size, String approach,
+                                     List<RunStats> runs, List<Boolean> equivalentRuns,
+                                     List<Query> queries) {
+        for (int i = 0; i < runs.size(); i++) {
+            appendCsvRows(csv, size, approach, i + 1, runs.get(i), queries, equivalentRuns.get(i));
+        }
     }
 
     static String fmt(double v) {
         return String.format(Locale.US, "%.2f", v);
+    }
+
+    static String fmtMs(double v) {
+        return String.format(Locale.US, "%.4f", v);
     }
 }

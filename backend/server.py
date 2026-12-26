@@ -38,20 +38,23 @@ FRONTEND_DIR = ROOT / "frontend"
 BENCH_DIR = ROOT / "benchmark"
 
 
-def load_data() -> tuple[List[Dict], List[DictionaryEntry]]:
+def load_data() -> tuple[List[Dict], List[DictionaryEntry], List[DictionaryEntry]]:
     catalog_path = DATA_DIR / "catalog.json"
     dict_path = DATA_DIR / "dictionary.json"
-    if not catalog_path.exists() or not dict_path.exists():
+    search_dict_path = DATA_DIR / "search_dictionary.json"
+    if not catalog_path.exists() or not dict_path.exists() or not search_dict_path.exists():
         raise FileNotFoundError(
-            "Missing data/catalog.json or data/dictionary.json. Run: python data/catalog_generator.py"
+            "Missing generated catalog or dictionary data. Run: python data/catalog_generator.py"
         )
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     raw_dict = json.loads(dict_path.read_text(encoding="utf-8"))
+    raw_search_dict = json.loads(search_dict_path.read_text(encoding="utf-8"))
     entries = build_entries(raw_dict)
-    return catalog, entries
+    search_entries = build_entries(raw_search_dict)
+    return catalog, entries, search_entries
 
 
-CATALOG, DICTIONARY = load_data()
+CATALOG, DICTIONARY, SEARCH_DICTIONARY = load_data()
 LENGTH_HISTOGRAM = dict(sorted(Counter(e.length for e in DICTIONARY).items()))
 
 
@@ -174,10 +177,10 @@ class AutoCorrectHandler(BaseHTTPRequestHandler):
         def param(name: str, default: str = "") -> str:
             return qs.get(name, [default])[0]
 
-        def int_param(name: str, default: int, lo: int = 0, hi: int = 20) -> int:
+        def int_param(name: str, default: int, lo: int = 0, hi: int | None = None) -> int:
             try:
                 val = int(param(name, str(default)))
-                return max(lo, min(hi, val))
+                return max(lo, min(hi, val)) if hi is not None else max(lo, val)
             except ValueError:
                 return default
 
@@ -193,6 +196,7 @@ class AutoCorrectHandler(BaseHTTPRequestHandler):
                 ],
                 "story": "E-commerce Product Search (Amazon / Flipkart)",
                 "dictionary_size": len(DICTIONARY),
+                "search_dictionary_size": len(SEARCH_DICTIONARY),
                 "catalog_size": len(CATALOG),
             })
 
@@ -223,11 +227,11 @@ class AutoCorrectHandler(BaseHTTPRequestHandler):
 
         if path == "/api/search":
             q = param("q", "")
-            max_dist = int_param("maxDistance", 2, lo=0, hi=5)
+            max_dist = int_param("maxDistance", 2, lo=0)
             top_k = int_param("topK", 5, lo=1, hi=20)
             category = param("category", "all")
 
-            correction = search_phrase_optimized(q, DICTIONARY, max_distance=max_dist, top_k=top_k)
+            correction = search_phrase_optimized(q, SEARCH_DICTIONARY, max_distance=max_dist, top_k=top_k)
             # Retrieve products STRICTLY for the user's original query (NO silent auto-correct!)
             exact_products = match_products(q, category) if q.strip() else match_products("", category)
 
@@ -251,11 +255,11 @@ class AutoCorrectHandler(BaseHTTPRequestHandler):
             q = param("q", "smartphome").strip()
             # Compare on the first token if multi-word so Naive vs Optimized is apples-to-apples
             first_token = q.split()[0] if q.split() else ""
-            max_dist = int_param("maxDistance", 2, lo=0, hi=5)
+            max_dist = int_param("maxDistance", 2, lo=0)
             top_k = int_param("topK", 5, lo=1, hi=20)
 
-            naive_res = search_naive(first_token, DICTIONARY, max_distance=max_dist, top_k=top_k)
-            opt_res = search_optimized(first_token, DICTIONARY, max_distance=max_dist, top_k=top_k)
+            naive_res = search_naive(first_token, SEARCH_DICTIONARY, max_distance=max_dist, top_k=top_k)
+            opt_res = search_optimized(first_token, SEARCH_DICTIONARY, max_distance=max_dist, top_k=top_k)
 
             speedup = (naive_res.latency_ms / opt_res.latency_ms) if opt_res.latency_ms > 0 else 0.0
             dp_reduction_pct = (
@@ -274,7 +278,7 @@ class AutoCorrectHandler(BaseHTTPRequestHandler):
                 "query": first_token,
                 "original_input": q,
                 "max_distance": max_dist,
-                "dictionary_size": len(DICTIONARY),
+                "dictionary_size": len(SEARCH_DICTIONARY),
                 "identical_output": identical_output,
                 "speedup_x": round(speedup, 2),
                 "dp_cells_saved_pct": round(dp_reduction_pct, 2),

@@ -1,8 +1,9 @@
 """
 Generates:
   1. data/catalog.json          — Realistic Amazon/Flipkart-style Indian e-commerce products
-  2. data/dictionary.json       — 10,000-word search dictionary (brands, products, English, tech) for live API
-  3. benchmark/datasets/        — Shared deterministic 500k-word dictionary & 100-query test set
+  2. data/dictionary.json       — 10,000-word general dictionary for live API statistics
+  3. data/search_dictionary.json — Product-relevant subset used for live spelling suggestions
+  4. benchmark/datasets/        — Shared deterministic 500k-word dictionary & 100-query test set
                                   used identically by BOTH benchmark.py and BenchmarkRunner.java
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -98,6 +100,116 @@ CATALOG: List[Dict] = [
     {"id": "p059", "name": "Sony PlayStation 5 Slim Console 1TB", "brand": "Sony", "category": "Books & Smart", "price": 49990, "mrp": 54990, "rating": 4.8, "reviews": 7420, "tags": ["sony", "playstation", "ps5", "console", "gaming"]},
     {"id": "p060", "name": "Flipkart Gift Card Digital Voucher", "brand": "Flipkart", "category": "Books & Smart", "price": 1000, "mrp": 1000, "rating": 4.6, "reviews": 32100, "tags": ["flipkart", "gift", "card", "voucher", "digital"]},
 ]
+
+# Additional demo listings. Prices, ratings, and review counts are illustrative.
+EXTRA_PRODUCT_ROWS: List[Tuple[str, str, str, int, int, List[str]]] = [
+    ("Samsung Galaxy A55 5G 256GB", "Samsung", "Mobiles", 39999, 44999, ["samsung", "galaxy", "smartphone", "mobile", "5g", "amoled"]),
+    ("OnePlus Nord CE4 5G 8GB 128GB", "OnePlus", "Mobiles", 24999, 27999, ["oneplus", "nord", "smartphone", "mobile", "5g", "fast"]),
+    ("Google Pixel 8 128GB Obsidian", "Google", "Mobiles", 56999, 75999, ["google", "pixel", "smartphone", "mobile", "camera", "android"]),
+    ("Xiaomi Redmi Note 13 Pro Plus 5G", "Xiaomi", "Mobiles", 31999, 35999, ["xiaomi", "redmi", "note", "smartphone", "mobile", "5g"]),
+    ("Motorola Edge 50 Pro 5G", "Motorola", "Mobiles", 31999, 35999, ["motorola", "edge", "smartphone", "mobile", "5g", "camera"]),
+    ("Realme 12 Pro Plus 5G 256GB", "Realme", "Mobiles", 29999, 33999, ["realme", "smartphone", "mobile", "5g", "camera"]),
+    ("Vivo V30 5G 256GB", "Vivo", "Mobiles", 33999, 36999, ["vivo", "smartphone", "mobile", "5g", "camera", "amoled"]),
+    ("Oppo Reno 11 Pro 5G", "Oppo", "Mobiles", 37999, 41999, ["oppo", "reno", "smartphone", "mobile", "5g", "portrait"]),
+    ("Poco X6 Pro 5G 256GB", "Poco", "Mobiles", 26999, 29999, ["poco", "smartphone", "mobile", "5g", "gaming"]),
+    ("Apple iPhone 15 Plus 128GB", "Apple", "Mobiles", 79900, 89900, ["apple", "iphone", "smartphone", "mobile", "camera"]),
+
+    ("Sony WF C700N Noise Cancelling Earbuds", "Sony", "Audio", 7990, 9990, ["sony", "wireless", "earbuds", "bluetooth", "noise", "cancelling"]),
+    ("JBL Tune 770NC Wireless Headphones", "JBL", "Audio", 6999, 9999, ["jbl", "wireless", "headphones", "bluetooth", "noise", "cancelling"]),
+    ("boAt Airdopes 161 Bluetooth Earbuds", "boAt", "Audio", 1099, 2490, ["boat", "airdopes", "wireless", "earbuds", "bluetooth", "budget"]),
+    ("Sennheiser HD 450BT Wireless Headphones", "Sennheiser", "Audio", 8990, 14990, ["sennheiser", "wireless", "headphones", "bluetooth", "noise"]),
+    ("Bose SoundLink Flex Bluetooth Speaker", "Bose", "Audio", 14900, 17900, ["bose", "soundlink", "speaker", "bluetooth", "portable", "waterproof"]),
+    ("Marshall Emberton II Portable Speaker", "Marshall", "Audio", 14999, 17999, ["marshall", "emberton", "speaker", "bluetooth", "portable"]),
+    ("Realme Buds Air 5 Pro Wireless Earbuds", "Realme", "Audio", 4499, 5999, ["realme", "buds", "wireless", "earbuds", "bluetooth", "noise"]),
+    ("Nothing Ear 2 Wireless Earbuds", "Nothing", "Audio", 9999, 11999, ["nothing", "ear", "wireless", "earbuds", "bluetooth", "noise"]),
+    ("Samsung Galaxy Buds FE Wireless Earbuds", "Samsung", "Audio", 6999, 9999, ["samsung", "galaxy", "buds", "wireless", "earbuds", "bluetooth"]),
+    ("JBL Go 3 Portable Bluetooth Speaker", "JBL", "Audio", 2699, 3999, ["jbl", "speaker", "portable", "bluetooth", "waterproof"]),
+
+    ("Lenovo LOQ 15 Gaming Laptop RTX 4050", "Lenovo", "Laptops", 79990, 94990, ["lenovo", "laptop", "gaming", "graphics", "student"]),
+    ("HP Victus 15 Ryzen 5 Gaming Laptop", "HP", "Laptops", 64990, 79990, ["hp", "victus", "laptop", "gaming", "ryzen"]),
+    ("Acer Nitro V 15 Gaming Laptop RTX 4050", "Acer", "Laptops", 74990, 89990, ["acer", "nitro", "laptop", "gaming", "graphics"]),
+    ("ASUS Vivobook 16X OLED Laptop", "ASUS", "Laptops", 64990, 79990, ["asus", "vivobook", "laptop", "oled", "student"]),
+    ("Dell XPS 13 Plus Laptop", "Dell", "Laptops", 139990, 159990, ["dell", "xps", "laptop", "ultrabook", "office"]),
+    ("MSI Thin GF63 Gaming Laptop", "MSI", "Laptops", 59990, 74990, ["msi", "laptop", "gaming", "graphics", "student"]),
+    ("Lenovo ThinkPad E14 Gen 5 Laptop", "Lenovo", "Laptops", 69990, 84990, ["lenovo", "thinkpad", "laptop", "office", "business"]),
+    ("HP Envy x360 14 Touchscreen Laptop", "HP", "Laptops", 84990, 99990, ["hp", "envy", "laptop", "touchscreen", "office"]),
+    ("Acer Swift Go 14 OLED Laptop", "Acer", "Laptops", 74990, 89990, ["acer", "swift", "laptop", "oled", "ultrabook"]),
+    ("Samsung Galaxy Book4 15 Laptop", "Samsung", "Laptops", 69990, 84990, ["samsung", "galaxy", "laptop", "office", "student"]),
+
+    ("Logitech K380 Multi Device Bluetooth Keyboard", "Logitech", "Accessories", 2995, 3995, ["logitech", "keyboard", "bluetooth", "wireless", "typing"]),
+    ("Razer DeathAdder Essential Gaming Mouse", "Razer", "Accessories", 1499, 2499, ["razer", "mouse", "gaming", "wired", "ergonomic"]),
+    ("TP Link Archer AX55 WiFi 6 Router", "TP-Link", "Accessories", 6999, 9999, ["tplink", "router", "wifi", "network", "wireless"]),
+    ("Samsung 990 EVO 1TB Internal SSD", "Samsung", "Accessories", 10999, 14999, ["samsung", "ssd", "storage", "internal", "laptop"]),
+    ("Belkin USB C 6 in 1 Multiport Hub", "Belkin", "Accessories", 4999, 6999, ["belkin", "usb", "adapter", "hub", "laptop"]),
+    ("Portronics Hydra 10 Port USB Hub", "Portronics", "Accessories", 1499, 2499, ["portronics", "usb", "hub", "adapter", "portable"]),
+    ("Amazon Basics 4K HDMI Cable 2m", "Amazon", "Accessories", 499, 999, ["amazon", "hdmi", "cable", "4k", "tv"]),
+    ("Dell 27 Inch Full HD Monitor", "Dell", "Accessories", 12990, 16990, ["dell", "monitor", "display", "desktop", "office"]),
+    ("SanDisk Ultra Dual Drive USB Type C 128GB", "SanDisk", "Accessories", 1299, 1999, ["sandisk", "usb", "storage", "portable", "backup"]),
+    ("Spigen Ultra Hybrid Phone Case", "Spigen", "Accessories", 1499, 1999, ["spigen", "phone", "cover", "case", "mobile"]),
+
+    ("Garmin Forerunner 255 GPS Running Watch", "Garmin", "Watches", 27990, 34990, ["garmin", "watch", "smartwatch", "gps", "running", "fitness"]),
+    ("Fitbit Versa 4 Fitness Smartwatch", "Fitbit", "Watches", 15999, 22999, ["fitbit", "watch", "smartwatch", "fitness", "health"]),
+    ("Amazfit GTR 4 AMOLED Smartwatch", "Amazfit", "Watches", 12999, 16999, ["amazfit", "watch", "smartwatch", "amoled", "fitness"]),
+    ("Fossil Gen 6 Stainless Steel Smartwatch", "Fossil", "Watches", 18995, 23995, ["fossil", "watch", "smartwatch", "steel", "calling"]),
+    ("Casio Vintage Digital Unisex Watch", "Casio", "Watches", 2495, 3495, ["casio", "watch", "digital", "vintage", "waterproof"]),
+    ("Titan Edge Ceramic Analog Watch", "Titan", "Watches", 17995, 22995, ["titan", "watch", "analog", "ceramic", "formal"]),
+    ("Timex Expedition Scout Field Watch", "Timex", "Watches", 4995, 6995, ["timex", "watch", "analog", "field", "waterproof"]),
+    ("Noise Endeavour Rugged Smartwatch", "Noise", "Watches", 3999, 6999, ["noise", "watch", "smartwatch", "rugged", "fitness"]),
+    ("Huawei Watch Fit 3 AMOLED Smartwatch", "Huawei", "Watches", 9999, 13999, ["huawei", "watch", "smartwatch", "amoled", "fitness"]),
+    ("Amazfit Bip 5 Unity Smartwatch", "Amazfit", "Watches", 4999, 6999, ["amazfit", "watch", "smartwatch", "fitness", "calling"]),
+
+    ("LG 260L Double Door Inverter Refrigerator", "LG", "Appliances", 29990, 38990, ["lg", "refrigerator", "fridge", "inverter", "kitchen"]),
+    ("Bosch 8kg Front Load Washing Machine", "Bosch", "Appliances", 39990, 52990, ["bosch", "washing", "machine", "laundry", "inverter"]),
+    ("IFB 12 Place Settings Dishwasher", "IFB", "Appliances", 32990, 44990, ["ifb", "dishwasher", "kitchen", "cleaner", "home"]),
+    ("Bajaj Rex 500W Mixer Grinder", "Bajaj", "Appliances", 2399, 3499, ["bajaj", "mixer", "grinder", "kitchen", "cooking"]),
+    ("Philips Air Fryer 6.2L Digital", "Philips", "Appliances", 9999, 14995, ["philips", "air", "fryer", "digital", "cooking"]),
+    ("Havells Calido PTC Room Heater", "Havells", "Appliances", 3999, 5999, ["havells", "heater", "room", "electric", "home"]),
+    ("Eureka Forbes Robo Vac N Mop Cleaner", "Eureka Forbes", "Appliances", 21999, 34999, ["eureka", "robot", "vacuum", "cleaner", "home"]),
+    ("Voltas 1.5 Ton Inverter Split Air Conditioner", "Voltas", "Appliances", 35990, 51990, ["voltas", "air", "conditioner", "inverter", "cooler"]),
+    ("Samsung 43 Inch Crystal 4K Smart TV", "Samsung", "Appliances", 32990, 49990, ["samsung", "television", "tv", "smart", "4k"]),
+    ("Crompton Energion Hyperjet Ceiling Fan", "Crompton", "Appliances", 3299, 4999, ["crompton", "fan", "electric", "home", "energy"]),
+
+    ("Puma Velocity Nitro Running Shoes", "Puma", "Fashion", 7999, 9999, ["puma", "running", "shoes", "sports", "sneakers"]),
+    ("Campus Oxyfit Walking Shoes", "Campus", "Fashion", 1499, 2499, ["campus", "walking", "shoes", "sports", "casual"]),
+    ("Levis 511 Slim Fit Denim Jeans", "Levis", "Fashion", 2799, 3999, ["levis", "jeans", "denim", "slim", "fashion"]),
+    ("Allen Solly Regular Fit Cotton Shirt", "Allen Solly", "Fashion", 1599, 2499, ["allen", "solly", "shirt", "cotton", "formal"]),
+    ("Biba Printed Cotton Straight Kurta", "Biba", "Fashion", 1299, 2199, ["biba", "kurta", "cotton", "fashion", "ethnic"]),
+    ("Fabindia Handloom Cotton Kurta", "Fabindia", "Fashion", 2499, 3499, ["fabindia", "kurta", "cotton", "handloom", "ethnic"]),
+    ("Fastrack UV Protected Square Sunglasses", "Fastrack", "Fashion", 899, 1499, ["fastrack", "sunglasses", "uv", "fashion", "travel"]),
+    ("Wildcraft 45L Hiking Backpack", "Wildcraft", "Fashion", 2999, 4499, ["wildcraft", "backpack", "bag", "travel", "hiking"]),
+    ("Puma Essentials Fleece Hoodie", "Puma", "Fashion", 1999, 2999, ["puma", "hoodie", "sweater", "cotton", "casual"]),
+    ("Van Heusen Genuine Leather Wallet", "Van Heusen", "Fashion", 1199, 1999, ["van", "heusen", "wallet", "leather", "fashion"]),
+
+    ("Amazon Fire TV Stick 4K Max", "Amazon", "Books & Smart", 6499, 8499, ["amazon", "fire", "tv", "streaming", "smart"]),
+    ("Amazon Echo Show 8 Smart Display", "Amazon", "Books & Smart", 14999, 17999, ["amazon", "echo", "alexa", "smart", "display"]),
+    ("Kobo Clara BW eReader 16GB", "Kobo", "Books & Smart", 12999, 15999, ["kobo", "ebook", "reader", "books", "digital"]),
+    ("TP Link Tapo C220 Smart Security Camera", "TP-Link", "Books & Smart", 3499, 4999, ["tplink", "tapo", "camera", "smart", "security"]),
+    ("Philips Hue White Smart Bulb Starter Kit", "Philips", "Books & Smart", 4999, 6999, ["philips", "hue", "smart", "bulb", "lighting"]),
+    ("TP Link Tapo Mini Smart Plug", "TP-Link", "Books & Smart", 999, 1499, ["tplink", "tapo", "smart", "plug", "home"]),
+    ("Xbox Wireless Controller Carbon Black", "Microsoft", "Books & Smart", 5490, 6490, ["xbox", "controller", "wireless", "gaming", "console"]),
+    ("Raspberry Pi 5 8GB Starter Board", "Raspberry Pi", "Books & Smart", 11999, 13999, ["raspberry", "pi", "computer", "board", "programming"]),
+    ("Practical Python Programming Paperback", "TechPress", "Books & Smart", 699, 999, ["python", "programming", "book", "coding", "beginner"]),
+    ("Everyday Personal Finance Handbook", "Bright Leaf", "Books & Smart", 499, 799, ["finance", "book", "money", "guide", "beginner"]),
+]
+
+
+def build_catalog() -> List[Dict]:
+    products = [dict(product) for product in CATALOG]
+    for product_id, row in enumerate(EXTRA_PRODUCT_ROWS, start=len(products) + 1):
+        name, brand, category, price, mrp, tags = row
+        products.append({
+            "id": f"p{product_id:03d}",
+            "name": name,
+            "brand": brand,
+            "category": category,
+            "price": price,
+            "mrp": mrp,
+            "rating": round(4.0 + ((product_id * 7) % 9) / 10, 1),
+            "reviews": 750 + ((product_id * 7919) % 85000),
+            "tags": tags,
+        })
+    return products
+
 
 # High-frequency core vocabulary (e-commerce brands, products, English, technical terms)
 CORE_HIGH_FREQ: Dict[str, Tuple[int, str]] = {
@@ -257,7 +369,11 @@ LONG_TECH_TERMS = [
 ]
 
 
-def build_vocabulary(target_size: int, seed: int = SEED) -> List[Tuple[str, int, str]]:
+def build_vocabulary(
+    target_size: int,
+    seed: int = SEED,
+    catalog: List[Dict] | None = None,
+) -> List[Tuple[str, int, str]]:
     """
     Deterministically build a realistic vocabulary of `target_size` unique words
     spanning short (2-4), medium (5-11), and long (12-26) lengths with mixed categories.
@@ -277,7 +393,7 @@ def build_vocabulary(target_size: int, seed: int = SEED) -> List[Tuple[str, int,
         add(w, f, c)
 
     # 2. All catalog product tokens
-    for p in CATALOG:
+    for p in (CATALOG if catalog is None else catalog):
         for t in p["tags"]:
             add(t, rng.randint(4000, 8800), "product")
         for token in p["name"].lower().split():
@@ -330,6 +446,34 @@ def build_vocabulary(target_size: int, seed: int = SEED) -> List[Tuple[str, int,
         add(w, rng.randint(1, 200), "synthetic")
 
     return vocab[:target_size]
+
+
+SEARCH_STOP_WORDS = {
+    "a", "an", "and", "as", "at", "by", "for", "from", "in", "is", "it",
+    "of", "on", "or", "the", "to", "with",
+}
+
+
+def build_product_vocabulary(
+    catalog: List[Dict],
+    vocabulary: List[Tuple[str, int, str]],
+) -> List[Tuple[str, int, str]]:
+    product_terms = set()
+    for product in catalog:
+        fields = [
+            product["name"],
+            product["brand"],
+            product["category"],
+            *product["tags"],
+        ]
+        for field in fields:
+            product_terms.update(re.findall(r"[a-z]+", field.lower()))
+
+    return [
+        entry
+        for entry in vocabulary
+        if entry[0] in product_terms and entry[0] not in SEARCH_STOP_WORDS
+    ]
 
 
 def inject_typo(word: str, rng: random.Random) -> str:
@@ -393,21 +537,32 @@ def build_benchmark_queries(vocab: List[Tuple[str, int, str]], num_queries: int 
     return queries
 
 
-def main() -> None:
+def write_catalog_and_live_dictionary() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    BENCH_DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-    # 1. Save catalog.json
+    catalog = build_catalog()
     catalog_path = DATA_DIR / "catalog.json"
-    catalog_path.write_text(json.dumps(CATALOG, indent=2), encoding="utf-8")
-    print(f"Wrote {len(CATALOG)} products -> {catalog_path}")
+    catalog_path.write_text(json.dumps(catalog, indent=2), encoding="utf-8")
+    print(f"Wrote {len(catalog)} products -> {catalog_path}")
 
-    # 2. Save 10,000-word live API dictionary.json
-    live_vocab = build_vocabulary(10_000, seed=SEED)
+    live_vocab = build_vocabulary(10_000, seed=SEED, catalog=catalog)
     dict_payload = [{"word": w, "frequency": f, "category": c} for w, f, c in live_vocab]
     dict_path = DATA_DIR / "dictionary.json"
     dict_path.write_text(json.dumps(dict_payload), encoding="utf-8")
     print(f"Wrote {len(live_vocab)} live API dictionary words -> {dict_path}")
+
+    product_vocab = build_product_vocabulary(catalog, live_vocab)
+    search_payload = [{"word": w, "frequency": f, "category": c} for w, f, c in product_vocab]
+    search_path = DATA_DIR / "search_dictionary.json"
+    search_path.write_text(json.dumps(search_payload), encoding="utf-8")
+    print(f"Wrote {len(product_vocab)} product search terms -> {search_path}")
+
+
+def main() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    BENCH_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 1. Save the expanded catalog and its corresponding live search dictionary.
+    write_catalog_and_live_dictionary()
 
     # 3. Save deterministic 500,000-word benchmark dictionary (prefix-sliced for 1k/10k/50k/100k/500k)
     full_vocab = build_vocabulary(500_000, seed=SEED)

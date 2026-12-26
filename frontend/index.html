@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ShopSmart AutoCorrect — Team 7 BZ Project</title>
+  <title>ShopSmart AutoCorrect</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -14,7 +14,7 @@
         <span class="brand-logo">S</span>
         <div>
           <div class="brand-name">ShopSmart</div>
-          <div class="brand-sub">AutoCorrect Engine • Team 7</div>
+          <div class="brand-sub">AutoCorrect Engine</div>
         </div>
       </div>
 
@@ -25,28 +25,20 @@
           placeholder="Search products or brands (try 'smartphome', 'wireles headfones', 'amazom')..."
           value="smartphome"
         />
-        <select id="thresholdSelect" title="Max edit distance threshold (T)">
-          <option value="1">T = 1</option>
-          <option value="2" selected>T = 2</option>
-          <option value="3">T = 3</option>
-        </select>
+        <input
+          id="thresholdSelect"
+          type="number"
+          min="0"
+          step="1"
+          value="2"
+          title="Maximum edit distance threshold (T)"
+          aria-label="Maximum edit distance threshold"
+          required
+        />
         <button type="submit" class="btn-search">Search</button>
       </form>
 
       <div class="health-pill" id="healthPill">Connecting…</div>
-    </div>
-
-    <div class="quick-strip">
-      <span class="quick-label">Try typos:</span>
-      <button class="chip" data-q="smartphome">smartphome</button>
-      <button class="chip" data-q="wireles headfones">wireles headfones</button>
-      <button class="chip" data-q="amazom">amazom</button>
-      <button class="chip" data-q="flipkrt">flipkrt</button>
-      <button class="chip" data-q="samsug">samsug</button>
-      <button class="chip" data-q="blutooth">blutooth</button>
-      <button class="chip" data-q="keybord">keybord</button>
-      <button class="chip" data-q="recieve">recieve</button>
-      <button class="chip chip-muted" data-q="qzxzqxqz">qzxzqxqz (no match)</button>
     </div>
 
     <nav class="tabs">
@@ -66,8 +58,11 @@
       <!-- Live Telemetry Strip -->
       <div id="searchTelemetry" class="telemetry-strip"></div>
 
-      <!-- Suggestion chips ranked by (editDistance ASC, frequency DESC) -->
-      <div id="suggestionsRow" class="suggestions-row hidden"></div>
+      <!-- Suggestions ranked by (editDistance ASC, frequency DESC) -->
+      <details id="suggestionsDropdown" class="suggestions-dropdown hidden">
+        <summary>Ranked suggestions</summary>
+        <div id="suggestionsList" class="suggestions-list"></div>
+      </details>
 
       <!-- Category Filter -->
       <div class="cat-bar" id="categoryBar"></div>
@@ -85,22 +80,31 @@
         <div>
           <h2>Live Algorithm Race: Naive vs Optimized</h2>
           <p class="muted">
-            Executes both algorithms live on the exact same dictionary for the current query.
-            Guarantees 100% identical top-5 suggestions and rankings.
+            Product Search compares the typed query with its top-ranked correction automatically.
+            Choose a different suggestion to compare against that correction instead.
           </p>
         </div>
         <div class="compare-controls">
-          <input id="compareInput" type="text" value="smartphome" placeholder="Single word query" />
-          <select id="compareThreshold">
-            <option value="1">T = 1</option>
-            <option value="2" selected>T = 2</option>
-            <option value="3">T = 3</option>
-          </select>
-          <button id="runCompareBtn" class="btn-primary">Run Live Race</button>
+          <input id="compareInput" type="text" placeholder="Typed query" aria-label="Typed query" readonly />
+          <span class="arrow-sep">→</span>
+          <input id="compareCorrection" type="text" placeholder="Compared correction" aria-label="Compared correction" readonly />
+          <input
+            id="compareThreshold"
+            type="number"
+            min="0"
+            step="1"
+            value="2"
+            title="Maximum edit distance threshold (T)"
+            aria-label="Maximum edit distance threshold"
+            readonly
+            required
+          />
         </div>
       </div>
 
-      <div id="compareSummary" class="kpi-grid"></div>
+      <div id="compareSummary" class="kpi-grid">
+        <div class="empty-state">Search for a product term to compare it with the top-ranked correction.</div>
+      </div>
 
       <div id="compareCards" class="compare-grid"></div>
 
@@ -115,10 +119,10 @@
             </p>
           </div>
           <div class="compare-controls">
-            <input id="traceA" type="text" value="amazom" maxlength="16" placeholder="Source word" />
+            <input id="traceA" type="text" maxlength="16" placeholder="Typed query" />
             <span class="arrow-sep">→</span>
-            <input id="traceB" type="text" value="amazon" maxlength="16" placeholder="Target word" />
-            <button id="runTraceBtn" class="btn-primary">Trace DP</button>
+            <input id="traceB" type="text" maxlength="16" placeholder="Selected correction" />
+            <button id="runTraceBtn" class="btn-primary" disabled>Trace DP</button>
           </div>
         </div>
         <div id="traceStats" class="telemetry-strip"></div>
@@ -196,15 +200,6 @@
       </div>
     </section>
   </main>
-
-  <footer class="footer">
-    <div>
-      <strong>ShopSmart AutoCorrect</strong> — Faithful edit-distance model for e-commerce search (not claiming to replicate Amazon/Flipkart's full production ML stack).
-    </div>
-    <div class="footer-team">
-      Team 7: Yashwanthi Nagapuri (25315A6709) • Kadipikonda Anusha (24311A05GV) • N Nikhil (24311A05EA)
-    </div>
-  </footer>
 
   <script src="app.js"></script>
 </body>

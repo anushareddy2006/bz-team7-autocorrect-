@@ -13,6 +13,7 @@ const API_BASE =
 const state = {
   category: "all",
   categories: [],
+  comparisonSelection: null,
   loadedBenchmark: false,
   loadedExercise: false,
 };
@@ -34,14 +35,17 @@ let staticCache = null;
 
 async function ensureStaticData() {
   if (staticCache) return staticCache;
-  const [catalog, rawDict] = await Promise.all([
+  const [catalog, rawDict, rawSearchDict] = await Promise.all([
     fetch("./data/catalog.json").then((r) => r.json()),
     fetch("./data/dictionary.json").then((r) => r.json()),
+    fetch("./data/search_dictionary.json").then((r) => r.json()),
   ]);
-  const dictionary = rawDict.map((e) => {
+  const toEntry = (e) => {
     const word = String(e.word).trim().toLowerCase();
     return { word, frequency: Number(e.frequency || 1), length: word.length, category: e.category || "general" };
-  });
+  };
+  const dictionary = rawDict.map(toEntry);
+  const searchDictionary = rawSearchDict.map(toEntry);
   const categories = [...new Set(catalog.map((p) => p.category))].sort();
   const lengthHistogram = {};
   const catCounts = {};
@@ -49,7 +53,7 @@ async function ensureStaticData() {
     lengthHistogram[e.length] = (lengthHistogram[e.length] || 0) + 1;
     catCounts[e.category] = (catCounts[e.category] || 0) + 1;
   }
-  staticCache = { catalog, dictionary, categories, lengthHistogram, catCounts };
+  staticCache = { catalog, dictionary, searchDictionary, categories, lengthHistogram, catCounts };
   return staticCache;
 }
 
@@ -241,7 +245,7 @@ async function staticApiGet(path) {
     const tokens = q.trim().split(/\s+/).filter(Boolean);
     let correction;
     if (tokens.length <= 1) {
-      const single = jsSearchOptimized(q, data.dictionary, maxDist, topK);
+      const single = jsSearchOptimized(q, data.searchDictionary, maxDist, topK);
       correction = {
         mode: "single_token", query: q, did_you_mean_phrase: single.did_you_mean, exact_match: single.exact_match,
         token_results: [single], suggestions: single.suggestions, total_latency_ms: single.latency_ms,
@@ -252,7 +256,7 @@ async function staticApiGet(path) {
       const tr = [], outTok = [];
       let anyChg = false, allEx = true, lat = 0, ev = 0, el = 0, cells = 0, aux = 0;
       for (const tok of tokens) {
-        const r = jsSearchOptimized(tok, data.dictionary, maxDist, topK);
+        const r = jsSearchOptimized(tok, data.searchDictionary, maxDist, topK);
         tr.push(r); lat += r.latency_ms; ev += r.candidates_evaluated; el += r.candidates_eliminated;
         cells += r.dp_cells_computed; aux = Math.max(aux, r.peak_aux_cells);
         if (!r.exact_match) { allEx = false; if (r.did_you_mean) { outTok.push(r.did_you_mean); anyChg = true; } else outTok.push(r.normalized_query); }
@@ -279,11 +283,11 @@ async function staticApiGet(path) {
     const q = (qp.get("q") || "smartphome").trim().split(/\s+/)[0] || "";
     const maxDist = Number(qp.get("maxDistance") ?? 2);
     const topK = Number(qp.get("topK") ?? 5);
-    const n = jsSearchNaive(q, data.dictionary, maxDist, topK);
-    const o = jsSearchOptimized(q, data.dictionary, maxDist, topK);
+    const n = jsSearchNaive(q, data.searchDictionary, maxDist, topK);
+    const o = jsSearchOptimized(q, data.searchDictionary, maxDist, topK);
     const identical = JSON.stringify(n.suggestions) === JSON.stringify(o.suggestions);
     return {
-      query: q, max_distance: maxDist, dictionary_size: data.dictionary.length, identical_output: identical,
+      query: q, max_distance: maxDist, dictionary_size: data.searchDictionary.length, identical_output: identical,
       speedup_x: o.latency_ms > 0 ? +(n.latency_ms / o.latency_ms).toFixed(2) : 0,
       dp_cells_saved_pct: n.dp_cells_computed ? +((1 - o.dp_cells_computed / n.dp_cells_computed) * 100).toFixed(2) : 0,
       memory_saved_pct: n.peak_aux_cells ? +((1 - o.peak_aux_cells / n.peak_aux_cells) * 100).toFixed(2) : 0,
@@ -343,26 +347,13 @@ document.querySelectorAll(".tab").forEach((btn) => {
     btn.classList.add("active");
     const target = btn.dataset.tab;
     $(`tab-${target}`).classList.add("active");
-    if (target === "compare") {
-      runCompare();
-      runTrace();
+    if (target === "compare" && !state.comparisonSelection) {
+      resetComparison();
     } else if (target === "benchmark" && !state.loadedBenchmark) {
       loadBenchmark();
     } else if (target === "exercise" && !state.loadedExercise) {
       loadExercise();
     }
-  });
-});
-
-// ---------- Quick query chips ----------
-document.querySelectorAll(".chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    const q = chip.dataset.q;
-    $("searchInput").value = q;
-    $("compareInput").value = q.split(" ")[0];
-    state.category = "all";
-    document.querySelector('.tab[data-tab="search"]').click();
-    runSearch();
   });
 });
 
@@ -381,14 +372,68 @@ async function initHealth() {
 // ---------- Tab 1: Search ----------
 $("searchForm").addEventListener("submit", (e) => {
   e.preventDefault();
+  resetComparison();
   document.querySelector('.tab[data-tab="search"]').click();
-  runSearch();
+  runSearch(undefined, true);
 });
 
 $("thresholdSelect").addEventListener("change", () => {
-  $("compareThreshold").value = $("thresholdSelect").value;
-  runSearch();
+  if (!readMaxDistance("thresholdSelect")) return;
+  resetComparison();
+  runSearch(undefined, true);
 });
+
+function readMaxDistance(inputId) {
+  const input = $(inputId);
+  if (!input.value || !input.checkValidity()) {
+    input.reportValidity();
+    return null;
+  }
+  return input.value;
+}
+
+function resetComparison() {
+  state.comparisonSelection = null;
+  $("compareInput").value = "";
+  $("compareCorrection").value = "";
+  $("compareThreshold").value = $("thresholdSelect").value;
+  $("compareSummary").innerHTML = `
+    <div class="empty-state">Search for a product term to compare it with the top-ranked correction.</div>
+  `;
+  $("compareCards").innerHTML = "";
+  $("traceA").value = "";
+  $("traceB").value = "";
+  $("traceStats").innerHTML = "";
+  $("traceMatrixWrap").innerHTML = "";
+  $("traceOps").innerHTML = "";
+  $("runTraceBtn").disabled = true;
+}
+
+async function setComparisonSelection(query, correction, maxDistance) {
+  const typedWord = query.trim().split(/\s+/)[0];
+  if (!typedWord || !correction) return;
+
+  state.comparisonSelection = { query: typedWord, correction, maxDistance };
+  $("compareInput").value = typedWord;
+  $("compareCorrection").value = correction;
+  $("compareThreshold").value = maxDistance;
+  $("traceA").value = typedWord;
+  $("traceB").value = correction;
+  $("runTraceBtn").disabled = false;
+  await runCompare(typedWord, correction, maxDistance);
+}
+
+async function selectCorrection(query, correction, maxDistance) {
+  const typedWord = query.trim().split(/\s+/)[0];
+  if (!typedWord || !correction) return;
+
+  $("searchInput").value = correction;
+
+  await Promise.all([
+    runSearch(correction),
+    setComparisonSelection(typedWord, correction, maxDistance),
+  ]);
+}
 
 function renderCategoryBar(categories) {
   const all = ["all", ...categories];
@@ -402,15 +447,18 @@ function renderCategoryBar(categories) {
     .join("");
   document.querySelectorAll(".cat-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      resetComparison();
       state.category = btn.dataset.cat;
-      runSearch();
+      $("searchInput").value = "";
+      runSearch("");
     });
   });
 }
 
-async function runSearch(overrideQuery) {
+async function runSearch(overrideQuery, compareBestSuggestion = false) {
   const q = overrideQuery !== undefined ? overrideQuery : $("searchInput").value.trim();
-  const maxDistance = $("thresholdSelect").value;
+  const maxDistance = readMaxDistance("thresholdSelect");
+  if (maxDistance === null) return;
   const data = await apiGet(
     `/api/search?q=${encodeURIComponent(q)}&maxDistance=${maxDistance}&topK=5&category=${encodeURIComponent(state.category)}`
   );
@@ -433,8 +481,7 @@ async function runSearch(overrideQuery) {
       <span class="dym-badge">No silent auto-correct</span>
     `;
     $("applyDymBtn").addEventListener("click", () => {
-      $("searchInput").value = data.did_you_mean;
-      runSearch(data.did_you_mean);
+      selectCorrection(q, data.did_you_mean, maxDistance);
     });
   } else if (data.exact_match) {
     dym.className = "dym-box dym-exact";
@@ -463,64 +510,50 @@ async function runSearch(overrideQuery) {
     <span class="pill">Peak aux cells: <strong>${corr.peak_aux_cells}</strong></span>
   `;
 
-  // Ranked suggestion chips
-  const sugRow = $("suggestionsRow");
+  // Ranked suggestions in a vertical dropdown
+  const sugDropdown = $("suggestionsDropdown");
   if (corr.suggestions && corr.suggestions.length > 0 && q) {
-    sugRow.classList.remove("hidden");
-    sugRow.innerHTML =
-      `<span class="muted" style="font-weight:700;color:#334155;">Ranked suggestions:</span>` +
-      corr.suggestions
-        .map(
-          (s) => `
-          <button class="sug-chip" data-sug="${escapeHtml(s.word)}">
-            ${escapeHtml(s.word)}
-            <span class="sug-meta">d=${s.edit_distance} • freq=${fmtNum(s.frequency)}</span>
-          </button>`
-        )
-        .join("");
-    sugRow.querySelectorAll(".sug-chip").forEach((btn) => {
+    sugDropdown.classList.remove("hidden");
+    sugDropdown.open = true;
+    $("suggestionsList").innerHTML = corr.suggestions
+      .map(
+        (s, index) => `
+        <button type="button" class="sug-item" data-sug="${escapeHtml(s.word)}">
+          <span class="sug-rank">${index + 1}</span>
+          <span class="sug-word">${escapeHtml(s.word)}</span>
+          <span class="sug-meta">Distance ${s.edit_distance} · Frequency ${fmtNum(s.frequency)}</span>
+        </button>`
+      )
+      .join("");
+    $("suggestionsList").querySelectorAll(".sug-item").forEach((btn) => {
       btn.addEventListener("click", () => {
-        $("searchInput").value = btn.dataset.sug;
-        runSearch(btn.dataset.sug);
+      selectCorrection(q, btn.dataset.sug, maxDistance);
       });
     });
   } else {
-    sugRow.classList.add("hidden");
+    sugDropdown.classList.add("hidden");
+    $("suggestionsDropdown").open = false;
   }
 
   // Results Meta
   const prods = data.products || [];
-  $("resultsMeta").textContent = q
-    ? `${prods.length} product(s) matching exact query "${q}"`
-    : `Showing all ${prods.length} catalog products`;
+  const resultsMeta = $("resultsMeta");
+  if (prods.length > 0) {
+    resultsMeta.classList.remove("hidden");
+    resultsMeta.textContent = q
+      ? `${prods.length} product(s) matching exact query "${q}"`
+      : `Showing all ${prods.length} catalog products`;
+  } else {
+    resultsMeta.classList.add("hidden");
+    resultsMeta.textContent = "";
+  }
 
   // Product Cards
   const grid = $("productGrid");
-  if (prods.length === 0) {
-    const preview = data.suggested_products_preview || [];
-    if (data.did_you_mean && preview.length > 0) {
-      grid.innerHTML = `
-        <div class="empty-state">
-          <h3>0 exact matches for "${escapeHtml(q)}"</h3>
-          <p class="muted">We never silently override your query. Click the suggestion above — or preview top matches for <strong>"${escapeHtml(data.did_you_mean)}"</strong> below:</p>
-          <button class="btn-primary" id="jumpSuggestedBtn" style="margin-top:10px;">Search "${escapeHtml(data.did_you_mean)}" (${data.suggested_products_count} items)</button>
-        </div>
-        ${preview.map(renderProductCard).join("")}
-      `;
-      $("jumpSuggestedBtn").addEventListener("click", () => {
-        $("searchInput").value = data.did_you_mean;
-        runSearch(data.did_you_mean);
-      });
-    } else {
-      grid.innerHTML = `
-        <div class="empty-state">
-          <h3>No matching products found for "${escapeHtml(q)}"</h3>
-          <p class="muted">Try another product name or increase the edit-distance threshold T.</p>
-        </div>
-      `;
-    }
-  } else {
-    grid.innerHTML = prods.map(renderProductCard).join("");
+  grid.innerHTML = prods.map(renderProductCard).join("");
+
+  if (compareBestSuggestion && q && corr.suggestions && corr.suggestions.length > 0) {
+    await setComparisonSelection(q, corr.suggestions[0].word, maxDistance);
   }
 }
 
@@ -548,12 +581,10 @@ function renderProductCard(p) {
 }
 
 // ---------- Tab 2: Naive vs Optimized Race + DP Trace ----------
-$("runCompareBtn").addEventListener("click", runCompare);
 $("runTraceBtn").addEventListener("click", runTrace);
 
-async function runCompare() {
-  const q = $("compareInput").value.trim() || "smartphome";
-  const maxDistance = $("compareThreshold").value;
+async function runCompare(q, correction, maxDistance) {
+  if (!q || !correction || maxDistance === null) return;
   const data = await apiGet(`/api/compare?q=${encodeURIComponent(q)}&maxDistance=${maxDistance}&topK=5`);
 
   const n = data.naive;
@@ -623,19 +654,18 @@ async function runCompare() {
   }
 
   $("compareCards").innerHTML =
-    algoCard("Naive: Full Dictionary 2D Matrix DP", "tag-naive", "O(M × L) aux space", n, "fill-naive") +
+    algoCard("Naive: Full Product Vocabulary 2D Matrix DP", "tag-naive", "O(M × L) aux space", n, "fill-naive") +
     algoCard("Optimized: Length Filter + Rolling Rows", "tag-opt", "O(min(M, L)) aux space", o, "fill-opt");
 
-  // Auto-point DP trace to the best suggestion
-  if (o.suggestions && o.suggestions.length > 0 && o.suggestions[0].word !== q) {
-    $("traceA").value = data.query;
-    $("traceB").value = o.suggestions[0].word;
-  }
+  $("traceA").value = q;
+  $("traceB").value = correction;
+  await runTrace();
 }
 
 async function runTrace() {
-  const a = $("traceA").value.trim() || "amazom";
-  const b = $("traceB").value.trim() || "amazon";
+  const a = $("traceA").value.trim();
+  const b = $("traceB").value.trim();
+  if (!a || !b) return;
   const t = await apiGet(`/api/trace?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
 
   const savedPct = t.full_matrix_cells > 0
@@ -711,7 +741,7 @@ async function loadBenchmark() {
       <div class="kpi kpi-green">
         <div class="kpi-label">Precision@5 (T=2)</div>
         <div class="kpi-val">${largest.precision_at_5_pct}%</div>
-        <div class="kpi-sub">${largest.no_match_accuracy_pct}% uncorrectable rejected</div>
+        <div class="kpi-sub">Expected term relevant; fixed denominator = 5</div>
       </div>
     `;
 
@@ -726,7 +756,7 @@ async function loadBenchmark() {
           <th>Opt DP Calls</th>
           <th>Eliminated</th>
           <th>Aux Mem Saved</th>
-          <th>Precision@5</th>
+          <th>Standard Precision@5</th>
         </tr>
       </thead>
       <tbody>
@@ -763,7 +793,7 @@ async function loadBenchmark() {
           <th>Eliminated %</th>
           <th>Naive tracemalloc (MB)</th>
           <th>Opt tracemalloc (MB)</th>
-          <th>Precision@5</th>
+          <th>Standard Precision@5</th>
         </tr>
       </thead>
       <tbody>
@@ -850,4 +880,4 @@ async function loadExercise() {
 if ($("benchChartImg")) $("benchChartImg").src = `${CHART_BASE}/benchmark_chart.png`;
 if ($("memChartImg")) $("memChartImg").src = `${CHART_BASE}/memory_precision_chart.png`;
 initHealth();
-runSearch();
+runSearch(undefined, true);
