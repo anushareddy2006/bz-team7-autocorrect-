@@ -3,7 +3,7 @@
 **BZ Project • Team 7 • Problem Statement: AutoCorrect**  
 **Story:** E-commerce Product Search (**Amazon / Flipkart**)
 
-| Roll Number | Name | Role |
+| Roll Number | Name | Role |  
 |---|---|---|
 | `25315A6709` | **Yashwanthi Nagapuri** | STAR Pitch, Core Algorithm & Testing |
 | `24311A05GV` | **Kadipikonda Anusha** | Live Demo, API Integration & ShopSmart UI |
