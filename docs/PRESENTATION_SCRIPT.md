@@ -1,7 +1,7 @@
 # 10-Minute Expo Presentation Script — Team 7 (BZ Project)
 
 **Project:** ShopSmart AutoCorrect — E-Commerce Product Search (Amazon / Flipkart)  
-**Slide Limit:** **1 Slide Maximum** → Display [`docs/one_slide.png`](one_slide.png) during the pitch/benchmarks, and switch to the live app at `http://localhost:8000` (or your Render URL) for the demo!  
+**Slide Limit:** **1 Slide Maximum** → Display [`docs/one_slide.png`](one_slide.png) during the pitch/benchmarks, and switch to the live app at `http://localhost:8000` (or your Vercel URL) for the demo!
 **Rule:** ALL 3 team members MUST speak. Do NOT read off the slide! Do NOT walk through login/signup (we intentionally skipped them).
 
 ---

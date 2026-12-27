@@ -98,7 +98,7 @@ Precision@5; it is not labeled as Precision@5.
 | **1,000** | 14.26 ms | **4.75 ms** | **3.00×** | 66.70% | 58.71% | 0.00487 MB | **0.00247 MB** | **17.60%** |
 | **10,000** | 261.67 ms | **82.80 ms** | **3.16×** | 68.36% | 63.45% | 0.00375 MB | **0.00237 MB** | **17.60%** |
 
-> **Why two benchmark files?** The live API is implemented in zero-dependency Python. Running the 500,000-word naive benchmark over 100 queries for five repetitions is substantially slower in pure Python, so the single-threaded Java runner uses the **same dataset files** to measure all required sizes. The checked-in Python results capture a Python 3.11.9 run; the Render deployment configuration currently specifies Python 3.13.3.
+> **Why two benchmark files?** The live API is implemented in zero-dependency Python. Running the 500,000-word naive benchmark over 100 queries for five repetitions is substantially slower in pure Python, so the single-threaded Java runner uses the **same dataset files** to measure all required sizes. The checked-in Python results capture a Python 3.11.9 run.
 
 The checked-in Python results record Python **3.11.9** and cover 1,000 and 10,000 words. The Python script defaults to those two sizes; use `--all` to run all five (the 500,000-word naive run is substantially slower). Its `tracemalloc` peak is measured for one longest query against the first 200 dictionary entries, so it is not directly comparable to Java's estimated per-query DP-workspace memory.
 
@@ -193,7 +193,8 @@ and saved as `benchmark/benchmark_chart.png` and
 
 ## 7. Deployment
 
-- **Render:** `render.yaml` configures the Python web service, generates the catalog and dictionaries during the build, and starts `python backend/server.py` to serve both the API and frontend. Connect the GitHub repository to Render as a Blueprint and deploy the `main` branch.
+- **Vercel:** `vercel.json` routes the frontend and chart assets, while the Python handlers in `api/` expose the existing backend endpoints as Vercel Functions. Import the GitHub repository into Vercel with the repository root as the project root; no separate build command or third-party Python package is required.
+- After importing, deploy the `main` branch. Verify the deployment at `/api/health`, then open the root URL to test product search, comparison, and benchmarks. Pushes to the connected branch trigger new deployments.
 - **Git Commit History:** Follow [docs/GIT_COMMIT_PLAN.md](docs/GIT_COMMIT_PLAN.md) for clean milestone-by-milestone commits.
 
 ---

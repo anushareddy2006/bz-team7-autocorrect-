@@ -31,7 +31,7 @@ git add frontend/
 git commit -m "feat(ui): build ShopSmart search UI with Did-you-mean flow, live Naive vs Optimized race, and DP visualizer"
 
 # Milestone 5: Documentation, deployment, and expo prep
-git add README.md render.yaml docs/
+git add README.md vercel.json api/ docs/
 git commit -m "docs(expo): add README, 1-slide summary, architecture diagram, presentation script, interview Q&A, and deploy configs"
 ```
 
