@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: shopsmart-autocorrect-team7
+    runtime: python
+    buildCommand: python data/catalog_generator.py
+    startCommand: python backend/server.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.3

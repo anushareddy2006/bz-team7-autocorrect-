@@ -1,7 +1,7 @@
 // Auto-detect runtime mode:
 //   - On GitHub Pages (*.github.io): static in-browser JS engine (same algorithms + JSON data)
 //   - On localhost separate port (e.g. 3000): calls Python backend at http://localhost:8000
-//   - On localhost:8000 or Vercel: same-origin Python backend API
+//   - On localhost:8000 or Render: same-origin Python backend API
 const IS_STATIC_MODE = window.location.hostname.endsWith(".github.io");
 const API_BASE =
   !IS_STATIC_MODE &&
@@ -711,7 +711,7 @@ const CHART_BASE = IS_STATIC_MODE ? "./charts" : `${API_BASE}/charts`;
 
 async function loadBenchmark() {
   state.loadedBenchmark = true;
-  // Point chart images to CHART_BASE so they load on localhost, Vercel, and GitHub Pages
+  // Point chart images to CHART_BASE so they load on localhost, Render, and GitHub Pages
   const benchImg = $("benchChartImg");
   const memImg = $("memChartImg");
   if (benchImg) benchImg.src = `${CHART_BASE}/benchmark_chart.png`;
