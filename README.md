@@ -29,9 +29,6 @@ The checked-in benchmark results report identical top-5 outputs for the Naive an
 
 ## 2. Chosen Algorithm & Why It Beats the Naive Approach
 
-### System Architecture
-![ShopSmart AutoCorrect Architecture](docs/architecture_diagram.png)
-
 ### Naive vs Optimized
 - **Naive (`search_naive`):** Evaluates a full `(M + 1) × (L + 1)` 2D DP matrix against **every** word in the dictionary — even when `|len(w) - len(q)| > T`, where a valid correction is mathematically impossible.
 - **Optimized (`search_optimized`):**
@@ -107,9 +104,6 @@ The checked-in Python results record Python **3.11.9** and cover 1,000 and 10,00
 ![Query Latency and DP Calculations](benchmark/benchmark_chart.png)
 
 ![Memory Efficiency and Precision@5](benchmark/memory_precision_chart.png)
-
-### One-Slide Expo Summary
-![One-Slide Expo Presentation](docs/one_slide.png)
 
 ---
 
@@ -193,8 +187,12 @@ and saved as `benchmark/benchmark_chart.png` and
 
 ## 7. Deployment
 
-- **Render:** `render.yaml` configures the Python web service, generates project data during the build, and starts `python backend/server.py` to serve both the API and frontend. Connect the GitHub repository to Render as a Blueprint and deploy the `main` branch. Verify the deployment at `/api/health`, then open the root URL to test product search, comparison, and benchmarks.
-- **Git Commit History:** Follow [docs/GIT_COMMIT_PLAN.md](docs/GIT_COMMIT_PLAN.md) for clean milestone-by-milestone commits.
+- **Render (Recommended Free Tier):** Create a **Web Service** connected to the GitHub repository with:
+  - **Runtime:** Python 3 (`PYTHON_VERSION=3.13.3`)
+  - **Build Command:** `python data/catalog_generator.py`
+  - **Start Command:** `python backend/server.py`
+  - Serves both the API and UI from one URL, then verify at `/api/health`.
+- **Note:** `render.yaml`, `Procfile`, and the `docs/` folder have been removed from the repository.
 
 ---
 
@@ -204,8 +202,5 @@ and saved as `benchmark/benchmark_chart.png` and
 
 ---
 
-## 9. Presentation & Interview Prep Kit
-- **1-Slide Summary (PNG):** [docs/one_slide.png](docs/one_slide.png)
-- **10-Minute Expo Script (All 3 Members):** [docs/PRESENTATION_SCRIPT.md](docs/PRESENTATION_SCRIPT.md)
-- **Interview Q&A + Deep Follow-Ups:** [docs/INTERVIEW_QA.md](docs/INTERVIEW_QA.md)
-- **Demo Backup Reminder:** Record a 2-minute screen capture of searching `"wireles headfones"`, clicking `"Did you mean?"`, running the Naive vs Optimized live race, and viewing the Benchmark tab before the expo in case the live deploy link fails.
+## 9. Demo Backup Reminder
+- Record a 2-minute screen capture of searching `"wireles headfones"`, clicking `"Did you mean?"`, running the Naive vs Optimized live race, and viewing the Benchmark tab before the expo in case the live deploy link fails.
