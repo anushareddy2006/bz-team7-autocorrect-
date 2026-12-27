@@ -193,9 +193,7 @@ and saved as `benchmark/benchmark_chart.png` and
 
 ## 7. Deployment
 
-- **Render:** `render.yaml` configures the Python service, generates project data during build, and starts `python backend/server.py` to serve both API and UI.
-- **Railway:** `Procfile` starts `python backend/server.py`.
-- **Vercel:** `vercel.json` serves the static frontend only; it does not configure the Python API server.
+- **Render:** `render.yaml` configures the Python web service, generates the catalog and dictionaries during the build, and starts `python backend/server.py` to serve both the API and frontend. Connect the GitHub repository to Render as a Blueprint and deploy the `main` branch.
 - **Git Commit History:** Follow [docs/GIT_COMMIT_PLAN.md](docs/GIT_COMMIT_PLAN.md) for clean milestone-by-milestone commits.
 
 ---

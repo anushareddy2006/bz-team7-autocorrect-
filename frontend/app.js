@@ -1,7 +1,7 @@
 // Auto-detect runtime mode:
 //   - On GitHub Pages (*.github.io): static in-browser JS engine (same algorithms + JSON data)
 //   - On localhost separate port (e.g. 3000): calls Python backend at http://localhost:8000
-//   - On localhost:8000 or Render/Railway: same-origin Python backend API
+//   - On localhost:8000 or Render: same-origin Python backend API
 const IS_STATIC_MODE = window.location.hostname.endsWith(".github.io");
 const API_BASE =
   !IS_STATIC_MODE &&
