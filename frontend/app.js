@@ -512,10 +512,29 @@ async function runSearch(overrideQuery, compareBestSuggestion = false) {
 
   // Ranked suggestions in a vertical dropdown
   const sugDropdown = $("suggestionsDropdown");
-  if (corr.suggestions && corr.suggestions.length > 0 && q) {
+  const rankedSuggestions =
+    corr.mode === "multi_token" && data.did_you_mean
+      ? [{
+          word: data.did_you_mean,
+          edit_distance: corr.token_results.reduce(
+            (sum, result) => {
+              const suggestion = result.suggestions[0];
+              return sum + (suggestion ? suggestion.edit_distance : 0);
+            },
+            0
+          ),
+          frequency: Math.max(
+            ...corr.token_results.map((result) =>
+              result.suggestions[0] ? result.suggestions[0].frequency : 1
+            )
+          ),
+          category: "phrase",
+        }]
+      : corr.suggestions;
+  if (rankedSuggestions && rankedSuggestions.length > 0 && q) {
     sugDropdown.classList.remove("hidden");
     sugDropdown.open = true;
-    $("suggestionsList").innerHTML = corr.suggestions
+    $("suggestionsList").innerHTML = rankedSuggestions
       .map(
         (s, index) => `
         <button type="button" class="sug-item" data-sug="${escapeHtml(s.word)}">
@@ -536,13 +555,22 @@ async function runSearch(overrideQuery, compareBestSuggestion = false) {
   }
 
   // Results Meta
-  const prods = data.products || [];
+  const exactProds = data.products || [];
+  const suggestedProds =
+    !exactProds.length && data.did_you_mean && data.suggested_products_preview
+      ? data.suggested_products_preview
+      : [];
+  const prods = exactProds.length ? exactProds : suggestedProds;
   const resultsMeta = $("resultsMeta");
   if (prods.length > 0) {
     resultsMeta.classList.remove("hidden");
-    resultsMeta.textContent = q
-      ? `${prods.length} product(s) matching exact query "${q}"`
-      : `Showing all ${prods.length} catalog products`;
+    if (!exactProds.length && data.did_you_mean) {
+      resultsMeta.textContent = `${prods.length} suggested product(s) for correction "${data.did_you_mean}"`;
+    } else {
+      resultsMeta.textContent = q
+        ? `${prods.length} product(s) matching exact query "${q}"`
+        : `Showing all ${prods.length} catalog products`;
+    }
   } else {
     resultsMeta.classList.add("hidden");
     resultsMeta.textContent = "";

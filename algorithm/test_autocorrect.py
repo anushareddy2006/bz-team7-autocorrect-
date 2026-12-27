@@ -167,6 +167,7 @@ class TestAutoCorrect(unittest.TestCase):
         res = search_phrase_optimized("wireles headfones", dictionary, max_distance=2)
         self.assertEqual(res["mode"], "multi_token")
         self.assertEqual(res["did_you_mean_phrase"], "wireless headphones")
+        self.assertEqual(res["suggestions"][0]["word"], "wireless headphones")
         self.assertFalse(res["exact_match"])
 
     def test_dp_matrix_trace(self):

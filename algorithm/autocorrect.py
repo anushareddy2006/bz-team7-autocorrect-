@@ -521,13 +521,39 @@ def search_phrase_optimized(
             suggested_tokens.append(res.normalized_query)
 
     did_you_mean_phrase = " ".join(suggested_tokens) if (not all_exact and any_changed) else None
+    phrase_suggestions = []
+    if did_you_mean_phrase:
+        phrase_distance = sum(
+            next(
+                (s["edit_distance"] for s in result["suggestions"] if s["word"] == suggested),
+                result["max_distance"],
+            )
+            for result, suggested in zip(token_results, suggested_tokens)
+            if suggested in {s["word"] for s in result["suggestions"]}
+        )
+        phrase_frequency = max(
+            (
+                s["frequency"]
+                for result, suggested in zip(token_results, suggested_tokens)
+                for s in result["suggestions"]
+                if s["word"] == suggested
+            ),
+            default=1,
+        )
+        phrase_suggestions = [{
+            "word": did_you_mean_phrase,
+            "edit_distance": phrase_distance,
+            "frequency": phrase_frequency,
+            "category": "phrase",
+        }]
+
     return {
         "mode": "multi_token",
         "query": query,
         "did_you_mean_phrase": did_you_mean_phrase,
         "exact_match": all_exact,
         "token_results": token_results,
-        "suggestions": token_results[0]["suggestions"] if token_results else [],
+        "suggestions": phrase_suggestions,
         "total_latency_ms": round(total_latency, 4),
         "candidates_evaluated": total_eval,
         "candidates_eliminated": total_elim,
