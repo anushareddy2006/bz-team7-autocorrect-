@@ -357,18 +357,6 @@ document.querySelectorAll(".tab").forEach((btn) => {
   });
 });
 
-// ---------- Health Check ----------
-async function initHealth() {
-  try {
-    const data = await apiGet("/api/health");
-    const tag = data.mode === "github_pages" ? "GitHub Pages • " : "";
-    $("healthPill").textContent = `● Live • ${tag}${fmtNum(data.dictionary_size)} words • ${data.catalog_size} products`;
-  } catch (e) {
-    $("healthPill").textContent = "Offline (start python backend/server.py)";
-    $("healthPill").style.color = "#fca5a5";
-  }
-}
-
 // ---------- Tab 1: Search ----------
 $("searchForm").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -907,5 +895,4 @@ async function loadExercise() {
 // ---------- Boot ----------
 if ($("benchChartImg")) $("benchChartImg").src = `${CHART_BASE}/benchmark_chart.png`;
 if ($("memChartImg")) $("memChartImg").src = `${CHART_BASE}/memory_precision_chart.png`;
-initHealth();
 runSearch(undefined, true);

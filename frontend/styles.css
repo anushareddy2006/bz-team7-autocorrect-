@@ -97,15 +97,6 @@ code {
 }
 .btn-search:hover { background: #fbbf24; }
 
-.health-pill {
-  font-size: 0.78rem;
-  padding: 5px 11px;
-  border-radius: 999px;
-  background: rgba(16, 185, 129, 0.16);
-  color: #6ee7b7;
-  border: 1px solid rgba(110, 231, 183, 0.35);
-  white-space: nowrap;
-}
 
 .tabs {
   max-width: 1260px; margin: 0 auto; padding: 0 20px;
