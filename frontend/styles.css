@@ -67,7 +67,6 @@ code {
   display: grid; place-items: center;
 }
 .brand-name { font-weight: 800; font-size: 1.15rem; letter-spacing: -0.02em; }
-.brand-sub { font-size: 0.72rem; color: #94a3b8; }
 
 .search-bar {
   flex: 1;
