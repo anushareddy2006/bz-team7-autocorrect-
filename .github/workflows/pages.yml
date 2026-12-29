@@ -27,6 +27,7 @@ jobs:
           cp -r frontend/* _site/
           cp data/catalog.json _site/data/
           cp data/dictionary.json _site/data/
+          cp data/search_dictionary.json _site/data/
           cp benchmark/results_java.json _site/benchmark/
           cp benchmark/results_python.json _site/benchmark/
           cp benchmark/benchmark_chart.png _site/charts/
